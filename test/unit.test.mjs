@@ -66,7 +66,8 @@ test('config: defaults, overrides, and validation', () => {
   assert.deepEqual(normalizeConfig(undefined), DEFAULT_CONFIG)
   assert.equal(DEFAULT_CONFIG.estimator, 'heuristic')
   assert.equal(normalizeConfig(undefined).estimator, 'heuristic')
-  assert.equal(DEFAULT_CONFIG.apiMaxHeuristicMultiple, 1)
+  assert.equal(DEFAULT_CONFIG.apiMaxHeuristicMultiple, 0)
+  assert.equal(DEFAULT_CONFIG.apiContextMessages, 12)
   assert.equal(DEFAULT_CONFIG.minSeconds, 10)
   assert.equal(DEFAULT_CONFIG.maxSeconds, 900)
   const config = normalizeConfig({
@@ -92,6 +93,7 @@ test('config: defaults, overrides, and validation', () => {
   assert.throws(() => normalizeConfig({ apiProvider: 'provider-a' }), /set together/)
   assert.throws(() => normalizeConfig({ apiModel: 'model-b' }), /set together/)
   assert.throws(() => normalizeConfig({ apiMaxHeuristicMultiple: 0.5 }), /apiMaxHeuristicMultiple/)
+  assert.equal(normalizeConfig({ apiMaxHeuristicMultiple: 0 }).apiMaxHeuristicMultiple, 0)
   assert.throws(() => normalizeConfig({ typoKey: true }), /unknown config key/)
   assert.throws(() => normalizeConfig('bad'), /must be a mapping/)
 })
@@ -172,6 +174,15 @@ test('heuristic: zero-token estimates are bounded, rounded, and deterministic', 
     text: '回答，不进行操作，有没有使用插件github cli优化token，同时，为什么npm没有自述',
   }, LIMITS)
   assert.equal(directAnswer.seconds, 10)
+  const metaCritique = estimateHeuristic({
+    text: '你这15s的插件预算你不觉得太紧了吗，辅助模型没有上下文做个蛋',
+  }, LIMITS)
+  assert.equal(metaCritique.seconds, 10)
+  assert.equal(metaCritique.category, 'answer')
+  const opinionWithAction = estimateHeuristic({
+    text: '你觉得这个方案合理吗？帮我实现这个功能',
+  }, LIMITS)
+  assert.ok(opinionWithAction.seconds > 10, 'an opinion question that also asks for implementation work must not get the quick-answer box')
   const joke = estimateHeuristic({ text: '写个笑话' }, LIMITS)
   assert.equal(joke.category, 'answer')
   assert.equal(joke.seconds, 10)
@@ -212,7 +223,7 @@ test('heuristic: zero-token estimates are bounded, rounded, and deterministic', 
   }, LIMITS)
   assert.equal(addModelWithChatter.category, 'small-add')
   assert(addModelWithChatter.seconds >= 25 && addModelWithChatter.seconds <= 35)
-  assert.equal(estimateHeuristic({ text: '弄个图标，npm token 也搞好了' }, LIMITS).seconds, 15)
+  assert.equal(estimateHeuristic({ text: '弄个图标，npm token 也搞好了' }, LIMITS).seconds, 30)
 
   assert.equal(estimateHeuristic({ text: '开发一个完整插件，包含测试、API、并发和持久化' }, { minSeconds: 5, maxSeconds: 20 }).seconds, 20)
   assert.equal(estimateHeuristic({ text: '解释一下这个函数' }, { minSeconds: 60, maxSeconds: 120 }).seconds, 60)
@@ -328,7 +339,7 @@ test('API parser accepts JSON variations and rejects unusable answers', () => {
   assert.throws(() => parseApiEstimate('not json'), /no positive seconds/)
 })
 
-test('API prompt is bounded and omits tool details', () => {
+test('API prompt bounds task and history text and includes heuristic/attachment context', () => {
   const prompt = buildApiPrompt({
     taskText: 'x'.repeat(8000),
     history: [{ role: 'user', text: 'u'.repeat(1000) }, { role: 'assistant', text: 'a' }],
@@ -771,7 +782,7 @@ test('plugin apply: injects an API-estimated notice, preserves decision fields, 
   assert.equal(result.messages.length, 2)
   assert.equal(result.messages[0], claimed)
   assert.equal(result.messages[1].source.kind, 'token-sense')
-  assert.match(result.messages[1].content[0].text, /用户要求：50s 内完成。/)
+  assert.match(result.messages[1].content[0].text, /用户要求：1m 15s 内完成。/)
   assert.doesNotMatch(result.messages[1].content[0].text, /模型 API|估算|截止|已用/)
   assert.equal(llmCalls.length, 1)
   assert.equal(llmCalls[0].provider, 'test-provider')
@@ -811,6 +822,54 @@ test('plugin apply: missing LLM service falls back to heuristics and logs a warn
   assert.equal(warnings, 1)
 })
 
+test('plugin apply: API estimation receives recent tool context and is trusted by default', async () => {
+  let preStep
+  const llmCalls = []
+  const ctx = {
+    on(event, handler) {
+      if (event === 'agent/pre-step') preStep = handler
+      return () => {}
+    },
+    effect(factory) { factory(); return () => {} },
+    get(name) {
+      if (name !== 'llm') return undefined
+      return {
+        async *stream(options) {
+          llmCalls.push(options)
+          yield { type: 'text-delta', text: '{"seconds": 300, "confidence": "high", "reason": "Tool context shows real work."}' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+    logger: { warn() {} },
+  }
+  apply(ctx, { estimator: 'api', language: 'zh' })
+  const a = agent('api-context')
+  a.session.push({
+    id: 'h-u', role: 'user', source: { kind: 'user' },
+    content: [{ type: 'text', text: '先读一下 src/index.js' }],
+  })
+  a.session.push({
+    id: 'h-a', role: 'assistant', source: { kind: 'assistant' },
+    content: [{ type: 'tool-call', id: 'call-1', name: 'read', arguments: '{"path":"src/index.js"}' }],
+  })
+  a.session.push({
+    id: 'h-t', role: 'tool', toolCallId: 'call-1', isError: false,
+    content: [{ type: 'text', text: 'export function apply(ctx) { return 42 }' }],
+  })
+  const claimed = human('请根据刚才读到的代码继续修复这个问题')
+  const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
+  assert.match(result.messages[1].content[0].text, /用户要求：5m 00s 内完成。/)
+  assert.equal(llmCalls.length, 1)
+  const estimatorPrompt = llmCalls[0].messages[0].content[0].text
+  assert.match(estimatorPrompt, /User: 先读一下 src\/index\.js/)
+  assert.match(estimatorPrompt, /Assistant: Tool calls: read\(\{"path":"src\/index\.js"\}\)/)
+  assert.match(estimatorPrompt, /Tool: read: export function apply/)
+  assert.match(llmCalls[0].system, /remaining wall-clock time/)
+  assert.match(llmCalls[0].system, /tool calls and truncated tool results/)
+  assert.match(llmCalls[0].system, /not a ceiling/)
+})
+
 test('plugin apply: the default heuristic mode makes no model call', async () => {
   let preStep
   const llmCalls = []
@@ -841,7 +900,7 @@ test('plugin apply: the default heuristic mode makes no model call', async () =>
   assert.equal(llmCalls.length, 0)
 })
 
-test('plugin apply: API mode still gives quick answers and poems the local 10s box without calling the model', async () => {
+test('plugin apply: API mode lets the model estimate quick answers and poems instead of forcing 10s', async () => {
   let preStep
   const llmCalls = []
   const ctx = {
@@ -869,18 +928,18 @@ test('plugin apply: API mode still gives quick answers and poems the local 10s b
     payload(a, [claimed]),
     async () => enter([claimed]),
   )
-  assert.match(explained.messages[1].content[0].text, /用户要求：10s 内完成。/)
+  assert.match(explained.messages[1].content[0].text, /用户要求：5m 00s 内完成。/)
 
   const claimedPoem = human('写一首关于程序员的诗')
   const poem = await preStep(
     payload(a, [claimedPoem], { turn: 2 }),
     async () => enter([claimedPoem]),
   )
-  assert.match(poem.messages[1].content[0].text, /用户要求：10s 内完成。/)
-  assert.equal(llmCalls.length, 0)
+  assert.match(poem.messages[1].content[0].text, /用户要求：5m 00s 内完成。/)
+  assert.equal(llmCalls.length, 2)
 })
 
-test('plugin apply: API mode uses the picker route and caps overestimation above the local heuristic', async () => {
+test('plugin apply: API mode uses the picker route and an optional configured heuristic cap', async () => {
   let bound
   const llmCalls = []
   class FakeAuxiliaryModel {
@@ -914,7 +973,7 @@ test('plugin apply: API mode uses the picker route and caps overestimation above
     },
     logger: { warn() {} },
   }
-  apply(ctx, { estimator: 'api', language: 'en', apiTimeoutMs: 1000 })
+  apply(ctx, { estimator: 'api', language: 'en', apiTimeoutMs: 1000, apiMaxHeuristicMultiple: 1.5 })
   assert.equal(bound.id, 'token-sense-estimate')
   assert.equal(bound.defaultModel, 'primary')
   assert.equal(bound.defaultEffort, 'lowest')
@@ -927,9 +986,9 @@ test('plugin apply: API mode uses the picker route and caps overestimation above
   const preStep = handlers.get('agent/pre-step')
   const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
   assert.equal(result.messages.length, 2)
-  // Local heuristic is 50s; the API answer (900s) is capped at the local ceiling.
-  assert.match(result.messages[1].content[0].text, /User requirement: Finish this task in 50s\./)
-  assert.doesNotMatch(result.messages[1].content[0].text, /estimated|3m 10s/)
+  // Local heuristic is 50s, so the explicit 1.5x safety cap limits the API's 900s to 75s.
+  assert.match(result.messages[1].content[0].text, /User requirement: Finish this task in 1m 15s\./)
+  assert.doesNotMatch(result.messages[1].content[0].text, /estimated|3m 10s|15m 00s/)
   assert.equal(llmCalls.length, 1)
   assert.equal(llmCalls[0].provider, 'slot-provider')
   assert.equal(llmCalls[0].model, 'slot-model')

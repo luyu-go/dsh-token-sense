@@ -11,11 +11,12 @@
       name: 'dsh-token-sense'
       config:
         # heuristic (default) = no extra model request and no API cost.
-        # api = one small auxiliary model call for hands-on new tasks; direct
-        # answers, explanations, and short poems/jokes still keep a fixed 10s
-        # local box. The model is the Token Sense selection under Plugins
-        # settings, apiProvider/apiModel when both are set, or the current
-        # conversation model.
+        # api = one small auxiliary model call for each new human task. The
+        # estimator receives recent conversation plus bounded tool-call/result
+        # context and is authoritative by default (apiMaxHeuristicMultiple: 0).
+        # The model is the Token Sense selection under Plugins settings,
+        # apiProvider/apiModel when both are set, or the current conversation
+        # model; failures fall back to heuristics.
         estimator: heuristic
         reminderIntervalSeconds: 5
         language: auto
@@ -23,8 +24,8 @@
         apiModel: ''
         apiTimeoutMs: 8000
         apiMaxOutputTokens: 512
-        apiContextMessages: 4
-        apiMaxHeuristicMultiple: 1
+        apiContextMessages: 12
+        apiMaxHeuristicMultiple: 0
         minSeconds: 10
         maxSeconds: 900
         includeSubagents: false

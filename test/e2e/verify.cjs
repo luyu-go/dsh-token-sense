@@ -56,7 +56,7 @@ const secondNotices = mainCalls[1].messages.filter(message => message.kind === '
 assert(secondNotices.length >= 2, 'the second main call must retain the budget and add a countdown')
 const last = secondNotices.at(-1).text
 if (mode === 'ui') {
-  const adjustment = secondNotices.find(message => /时间要求延长为 2m 15s。/.test(message.text))
+  const adjustment = secondNotices.find(message => /时间要求延长为 2m 30s。/.test(message.text))
   assert(adjustment, 'UI command mode must inject the budget-adjustment confirmation')
   assert(
     mainCalls[1].messages.every(message => !String(message.text ?? '').includes('/time-budget')),

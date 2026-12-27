@@ -9,9 +9,6 @@ import { invalidDurationText, parseBudgetControl, usageText } from './src/ui-com
 
 export const name = 'token-sense'
 
-/** Quick tasks stay on the local time box even when API estimation is enabled. */
-const DIRECT_ESTIMATE_CATEGORIES = new Set(['answer', 'explain', 'small-add', 'small'])
-
 function trimText(value, maximum) {
   const text = String(value ?? '').trim()
   return text.length <= maximum ? text : `${text.slice(0, maximum - 1)}…`
@@ -27,10 +24,11 @@ function contentText(message) {
 }
 
 /**
- * Collect a bounded tail of earlier human/assistant text for the API estimator.
- * Tool arguments and results are deliberately omitted to limit cost and data exposure.
+ * Collect a bounded tail of recent conversation for the API estimator, including
+ * tool call names/arguments and truncated result previews so it can see what work
+ * is already in progress. Tool outputs remain bounded and are never persisted.
  */
-function collectHistory(session, limit, excludedIds, currentText) {
+function collectHistory(session, limit, excludedIds) {
   if (limit <= 0 || typeof session?.deriveMessages !== 'function') return []
   let messages
   try {
@@ -39,20 +37,36 @@ function collectHistory(session, limit, excludedIds, currentText) {
     return []
   }
   if (!Array.isArray(messages)) return []
-  const selected = []
-  for (let index = messages.length - 1; index >= 0 && selected.length < limit; index--) {
-    const message = messages[index]
-    if (excludedIds.has(message?.id)) continue
+  const entries = []
+  const toolNames = new Map()
+  for (const message of messages) {
+    if (message?.id && excludedIds.has(message.id)) continue
     if (message?.role === 'user' && message?.source?.kind === 'user') {
       const text = contentText(message)
-      if (text === '' || (selected.length === 0 && text === currentText)) continue
-      selected.push({ role: 'user', text: trimText(text, 700) })
-    } else if (message?.role === 'assistant') {
+      if (text !== '') entries.push({ role: 'user', text: trimText(text, 700) })
+    } else if (message?.role === 'assistant' && Array.isArray(message.content)) {
       const text = contentText(message)
-      if (text !== '') selected.push({ role: 'assistant', text: trimText(text, 700) })
+      const calls = []
+      for (const block of message.content) {
+        if (block?.type !== 'tool-call' || typeof block.name !== 'string') continue
+        if (typeof block.id === 'string') toolNames.set(block.id, block.name)
+        calls.push(`${block.name}(${trimText(block.arguments, 240)})`)
+      }
+      const combined = [text, calls.length > 0 ? `Tool calls: ${calls.join('; ')}` : '']
+        .filter(Boolean)
+        .join('\n')
+      if (combined !== '') entries.push({ role: 'assistant', text: trimText(combined, 900) })
+    } else if (message?.role === 'tool') {
+      const result = contentText(message)
+      if (result === '') continue
+      const name = (typeof message.toolCallId === 'string' && toolNames.get(message.toolCallId)) || 'tool'
+      entries.push({
+        role: 'tool',
+        text: trimText(`${name}${message.isError === true ? ' [error]' : ''}: ${result}`, 400),
+      })
     }
   }
-  return selected.reverse()
+  return entries.slice(-limit)
 }
 
 /**
@@ -219,7 +233,7 @@ export function apply(ctx, rawConfig) {
     },
     async estimateTask(input) {
       const heuristic = { ...input.heuristic, method: 'heuristic', fallback: false }
-      if (config.estimator !== 'api' || DIRECT_ESTIMATE_CATEGORIES.has(input.heuristic.category)) return heuristic
+      if (config.estimator !== 'api') return heuristic
       const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
       if (llm === undefined || llm === null || typeof llm.stream !== 'function') {
         const reason = 'LLM service unavailable'
@@ -244,7 +258,6 @@ export function apply(ctx, rawConfig) {
         input.session,
         config.apiContextMessages,
         new Set(input.claimedIds),
-        input.text.trim(),
       )
       try {
         const result = await estimateWithApi({
@@ -263,13 +276,16 @@ export function apply(ctx, rawConfig) {
           history,
           attachments: input.attachments,
         })
-        // Keep a model estimate from drifting far above the local scope estimate;
-        // the user can still extend the budget explicitly with a time command.
-        const cap = Math.max(
-          input.limits.minSeconds,
-          Math.min(input.limits.maxSeconds, Math.round((input.heuristic.seconds * config.apiMaxHeuristicMultiple) / 5) * 5),
-        )
-        return { ...result, seconds: Math.min(result.seconds, cap), method: 'api', fallback: false }
+        // 0 means the API estimate is authoritative. A positive value is an
+        // optional safety cap relative to the local heuristic.
+        if (config.apiMaxHeuristicMultiple > 0) {
+          const cap = Math.max(
+            input.limits.minSeconds,
+            Math.min(input.limits.maxSeconds, Math.round((input.heuristic.seconds * config.apiMaxHeuristicMultiple) / 5) * 5),
+          )
+          return { ...result, seconds: Math.min(result.seconds, cap), method: 'api', fallback: false }
+        }
+        return { ...result, method: 'api', fallback: false }
       } catch (error) {
         if (input.signal?.aborted) throw error
         if (!(error instanceof ApiEstimateError) || !error.message.includes('cancelled')) warnApi(error)

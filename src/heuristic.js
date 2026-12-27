@@ -13,7 +13,7 @@ const CATEGORIES = [
   {
     name: 'build',
     base: 60,
-    pattern: /开发|实现|编写|搭建|创建|新增|添加|做一个|写一个|写个|做个|集成|接入|\bbuild\b|\bimplement|\bdevelop|\bcreate\b|\bwrite (?:a |an |the )?(?:[\w-]+ ){0,4}(?:plugin|script|tool|page|feature|app|module|component)|\badd (?:a |an )?feature\b|\bintegrat(?:e|ion)/i,
+    pattern: /开发|实现|编写|搭建|创建|新增|添加|集成|接入|(?:做|写)(?:一?个)[^，。！？\n]{0,18}(?:插件|脚本|程序|工具|功能|页面|应用|项目|接口|服务|模块|组件|函数|测试)|\bbuild\b|\bimplement|\bdevelop|\bcreate\b|\bwrite (?:a |an |the )?(?:[\w-]+ ){0,4}(?:plugin|script|tool|page|feature|app|module|component)|\badd (?:a |an )?feature\b|\bintegrat(?:e|ion)/i,
   },
   {
     name: 'research',
@@ -62,6 +62,11 @@ const SMALL_TASK = /错别字|拼写|\btypo\b|重命名|\brename\b|格式化|\bf
 // one-response task even when it mentions plugin, token, npm, or multiple
 // "and also..." question clauses.
 const DIRECT_ANSWER = /^(?:请)?(?:直接)?回答[，,：:。\s]|不(?:要|用|需要|必)?(?:进行)?操作|不要动手|只(?:需)?回答|仅回答|\banswer only\b|\bjust answer\b|\bno (?:action|tools?)\b/i
+// Rhetorical/opinion questions such as "不觉得太紧了吗" or "你觉得合理吗"
+// ask for an answer, not for tool work, even if they discuss technical terms.
+const META_OPINION = /(?:不觉得|你觉得|你认为|难道|是不是).{0,60}(?:太|不够|合理|合适|行不行|对不对|怎么样|有问题|偏高|偏低|过紧|过松).{0,20}(?:吗|嘛|呢|么|[?？])?/i
+// An opinion question that also asks for hands-on work is not a quick answer.
+const META_ACTION = /(?:帮我|帮忙|请你?|麻烦你?|立即|马上|直接|现在就)[^。！？\n]{0,16}(?:改|修|做|写|实现|开发|添加|新增|创建|搭建|编写|重构|迁移|部署|发布|安装|配置|运行|执行|测试|排查|调试|删除|提交|推送|更新|删除)|(?:^|[，。；！？,;!?\n])\s*(?:你|就|也|再|先)?\s*(?:修改|修复|实现|添加|新增|创建|搭建|编写|重构|迁移|部署|发布|安装|配置|运行|执行|测试|排查|调试|删除|提交|推送|更新|改成|换成|改掉|修掉|去掉|加上|补上)(?:一下|下|它|这个|那个|这|那)?/i
 const SIMPLE_ADD = /添加|新增|增加|加上|加个|加一个|配置(?:一?下|个)?|设置(?:一?下|个)?|\badd\b|\binsert\b|\bconfigure\b|\bset up\b|\bcreate\b/i
 const COMPLEX_ADD = /数据库|\bdatabase\b|\boauth\b|登录|认证|授权|权限|\bauth(?:entication|orization)?\b|流式|\bstream(?:ing)?\b|并发|\bconcurren(?:cy|t)\b|缓存|\bcach(?:e|ing)\b|定时|\bschedu(?:le|ler)\b|持久化|\bpersist(?:ence|ent)\b|前端|\bfrontend\b|\bui\b|\breact\b|\bvue\b|后端|\bbackend\b|\bserver\b|\bcli\b|桌面|\bdesktop\b|\belectron\b|\bwebhook\b|\bmcp\b|重构|迁移|\brefactor|\bmigrat|\b(?:build|create|implement|develop|write)\b.*\bplugin\b|(?:开发|创建|实现|写).{0,8}(?:插件|plugin)/i
 const QUICK_WORDS = /简单|容易|快速|尽快|小改|只要|仅需|轻量|\bquick(?:ly)?\b|\bsimple\b|\btiny\b|\bminimal\b|just a/i
@@ -141,7 +146,7 @@ export function estimateHeuristic(input, limits) {
   const listItems = Math.max(count(LIST_LINE_RE, text), count(SEQUENCE_RE, text))
   const largeScope = matchesAny(LARGE_SCOPE, text)
   const multiStep = matchesAny(MULTI_STEP, text)
-  const directAnswerRequest = DIRECT_ANSWER.test(text)
+  const directAnswerRequest = DIRECT_ANSWER.test(text) || (META_OPINION.test(text) && !META_ACTION.test(text))
   const quickEligible = attachments.images === 0
     && attachments.files === 0
     && files.size === 0
@@ -160,7 +165,7 @@ export function estimateHeuristic(input, limits) {
   let category = quickAnswer
     ? (!creativeRequest && EXPLAIN_ONLY.test(text) ? 'explain' : 'answer')
     : (categories[0]?.name ?? 'general')
-  let base = quickAnswer ? 10 : (categories[0]?.base ?? 15)
+  let base = quickAnswer ? 10 : (categories[0]?.base ?? 30)
   if (quickAnswer) {
     return { seconds: clampSeconds(10, limits), confidence: 'high', reason: `Heuristic: ${category} quick-answer baseline 10s.`, category }
   }

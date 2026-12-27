@@ -8,8 +8,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   apiModel: '',
   apiTimeoutMs: 8000,
   apiMaxOutputTokens: 512,
-  apiContextMessages: 4,
-  apiMaxHeuristicMultiple: 1,
+  apiContextMessages: 12,
+  apiMaxHeuristicMultiple: 0,
   minSeconds: 10,
   maxSeconds: 900,
   includeSubagents: false,
@@ -31,14 +31,6 @@ function string(raw, key, maximumLength = 256) {
     throw new TypeError(`token-sense: ${key} must be a string of at most ${maximumLength} characters`)
   }
   return value.trim()
-}
-
-function positiveNumber(raw, key, minimum, maximum) {
-  const value = raw[key]
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum || value > maximum) {
-    throw new TypeError(`token-sense: ${key} must be a number from ${minimum} to ${maximum}, got ${JSON.stringify(value)}`)
-  }
-  return value
 }
 
 /**
@@ -65,6 +57,16 @@ export function normalizeConfig(input) {
   }
   const minSeconds = integer(raw, 'minSeconds', 5, 3600)
   const maxSeconds = integer(raw, 'maxSeconds', minSeconds, 86400)
+  const apiMaxHeuristicMultiple = raw.apiMaxHeuristicMultiple
+  if (
+    typeof apiMaxHeuristicMultiple !== 'number'
+    || !Number.isFinite(apiMaxHeuristicMultiple)
+    || apiMaxHeuristicMultiple < 0
+    || apiMaxHeuristicMultiple > 10
+    || (apiMaxHeuristicMultiple > 0 && apiMaxHeuristicMultiple < 1)
+  ) {
+    throw new TypeError(`token-sense: apiMaxHeuristicMultiple must be 0 (no cap) or a number from 1 to 10, got ${JSON.stringify(apiMaxHeuristicMultiple)}`)
+  }
   const apiProvider = string(raw, 'apiProvider')
   const apiModel = string(raw, 'apiModel')
   if ((apiProvider === '') !== (apiModel === '')) {
@@ -79,7 +81,7 @@ export function normalizeConfig(input) {
     apiTimeoutMs: integer(raw, 'apiTimeoutMs', 500, 60000),
     apiMaxOutputTokens: integer(raw, 'apiMaxOutputTokens', 64, 2048),
     apiContextMessages: integer(raw, 'apiContextMessages', 0, 20),
-    apiMaxHeuristicMultiple: positiveNumber(raw, 'apiMaxHeuristicMultiple', 1, 10),
+    apiMaxHeuristicMultiple,
     minSeconds,
     maxSeconds,
     includeSubagents: raw.includeSubagents,
