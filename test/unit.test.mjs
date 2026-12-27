@@ -245,10 +245,11 @@ test('language, duration, and message helpers', () => {
   assert.equal(formatDuration(3600), '1h 00m')
   assert.equal(formatDuration(3661), '1h 01m')
 
-  const notice = createUserNotice('[token-sense] short', 'summary')
+  const notice = createUserNotice('User requirement: short', 'summary')
   assert.equal(notice.role, 'user')
   assert.equal(notice.source.kind, 'token-sense')
-  assert.match(notice.content[0].text, /^<system-reminder>\n/)
+  assert.equal(notice.content[0].text, 'User requirement: short')
+  assert.doesNotMatch(notice.content[0].text, /<system-reminder>|\[token-sense\]/)
   assert(Object.isFrozen(notice))
   assert(Object.isFrozen(notice.content))
   assert(Object.isFrozen(notice.content[0]))
@@ -260,32 +261,32 @@ test('initial budget notices are one short imperative', () => {
     language: 'zh', budgetSeconds: 15, startedAt: at, deadlineAt: at + 15_000, now: at,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.equal(zh.content[0].text, '<system-reminder>\n[token-sense] 15s 内做完。\n</system-reminder>')
-  assert.doesNotMatch(zh.content[0].text, /时间预算|截止|已用|剩余|估算|调整|超时/)
+  assert.equal(zh.content[0].text, '用户要求：15s 内完成。')
+  assert.doesNotMatch(zh.content[0].text, /预算|截止|已用|剩余|估算|调整|超时|<system-reminder>|\[token-sense\]/)
   const en = buildInitialMessage({
     language: 'en', budgetSeconds: 90, startedAt: at, deadlineAt: at + 90_000, now: at,
     method: 'heuristic', fallback: true, intervalSeconds: 5,
   })
-  assert.equal(en.content[0].text, '<system-reminder>\n[token-sense] Finish this task in 1m 30s.\n</system-reminder>')
+  assert.equal(en.content[0].text, 'User requirement: Finish this task in 1m 30s.')
 
   const delayed = buildInitialMessage({
     language: 'zh', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 7_000,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.match(delayed.content[0].text, /\[token-sense\] 30s 内做完。/)
+  assert.match(delayed.content[0].text, /用户要求：30s 内完成。/)
   const exhausted = buildInitialMessage({
     language: 'en', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 40_000,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.match(exhausted.content[0].text, /Time is up after 30s\. Deliver the current result now\./)
+  assert.match(exhausted.content[0].text, /The user required this task to be finished in 30s, but time is up\. Deliver the current result now\./)
   assert.doesNotMatch(exhausted.content[0].text, /over by|deadline|used|elapsed/)
 
   const countdown = buildCountdownMessage({ language: 'zh', budgetSeconds: 360, startedAt: at, deadlineAt: at + 360_000, now: at + 100_000, urgent: false })
-  assert.equal(countdown.content[0].text, '<system-reminder>\n[token-sense] 还剩 4m 20s。\n</system-reminder>')
+  assert.equal(countdown.content[0].text, '用户要求：还剩 4m 20s。')
   const urgent = buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 45_000, urgent: true })
-  assert.equal(urgent.content[0].text, '<system-reminder>\n[token-sense] 15s left. Wrap up now.\n</system-reminder>')
+  assert.equal(urgent.content[0].text, 'User requirement: 15s left. Wrap up now.')
   const exact = buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 60_000, urgent: false })
-  assert.match(exact.content[0].text, /Time is up\. Deliver the current result now\./)
+  assert.match(exact.content[0].text, /User requirement: time is up\. Deliver the current result now\./)
   const overdue = buildCountdownMessage({ language: 'zh', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 62_000, urgent: false })
   assert.doesNotMatch(overdue.content[0].text, /超时|overdue|62s/)
   assert(overdue.source.summary.length <= 120)
@@ -297,19 +298,19 @@ test('adjustment notices confirm a changed budget without deadline or usage pros
     language: 'en', action: 'extend', active: true,
     budgetSeconds: 180, startedAt: at, deadlineAt: at + 180_000, now: at + 20_000, intervalSeconds: 5,
   })
-  assert.equal(extended.content[0].text, '<system-reminder>\n[token-sense] Time budget extended to 3m 00s.\n</system-reminder>')
+  assert.equal(extended.content[0].text, 'The user extended the time requirement to 3m 00s.')
 
   const expired = buildAdjustmentMessage({
     language: 'zh', action: 'set', active: true,
     budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 70_000, intervalSeconds: 5,
   })
-  assert.match(expired.content[0].text, /时间预算调整为 1m 00s，时间已到，立即交付当前结果。/)
-  assert.doesNotMatch(expired.content[0].text, /已超时|已超过|已用/)
+  assert.match(expired.content[0].text, /用户已将时间要求调整为 1m 00s，时间已到。立即交付当前结果。/)
+  assert.doesNotMatch(expired.content[0].text, /已超时|已超过|已用|预算/)
 
   const cleared = buildAdjustmentMessage({ language: 'zh', action: 'clear', active: true })
-  assert.match(cleared.content[0].text, /时间预算已取消。/)
+  assert.match(cleared.content[0].text, /用户已取消时间要求。/)
   const none = buildAdjustmentMessage({ language: 'en', action: 'shorten', active: false })
-  assert.match(none.content[0].text, /No active time budget\./)
+  assert.match(none.content[0].text, /There is no active time requirement to adjust\./)
 })
 
 test('API parser accepts JSON variations and rejects unusable answers', () => {
@@ -435,14 +436,14 @@ test('engine: new task, 5-second cadence, urgency, and stop at the deadline', as
   const a = agent()
   const initial = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
   assert(initial)
-  assert.match(initial.content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.match(initial.content[0].text, /用户要求：10s 内完成。/)
   assert.equal(engine.states.get('s1').startedAt, start)
 
   setNow(start + 4_999)
   assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
   setNow(start + 5_000)
   const first = await engine.processStep(payload(a, [], { step: 3 }), enter())
-  assert.match(first.content[0].text, /只剩 5s，马上收尾。/)
+  assert.match(first.content[0].text, /用户要求：只剩 5s，立即收尾。/)
   assert.equal(engine.states.get('s1').reminderCount, 1)
 
   setNow(start + 6_000)
@@ -480,11 +481,11 @@ test('engine: a new human message resets budget and language; other claimed mess
     content: [{ type: 'text', text: 'Continue the goal.' }],
   }
   const reminder = await engine.processStep(payload(a, [synthetic], { turn: 2 }), enter())
-  assert.match(reminder.content[0].text, /\[token-sense\] 还剩 38s。/)
+  assert.match(reminder.content[0].text, /用户要求：还剩 38s。/)
   assert.equal(engine.states.get('s1'), oldState)
 
   const next = await engine.processStep(payload(a, [human('Please fix the bug in src/app.ts and run tests')], { turn: 3 }), enter())
-  assert.match(next.content[0].text, /^<system-reminder>\n\[token-sense\] Finish this task in /)
+  assert.match(next.content[0].text, /^User requirement: Finish this task in /)
   assert.notEqual(engine.states.get('s1'), oldState)
   assert.equal(engine.states.get('s1').language, 'en')
   assert.match(engine.states.get('s1').method, /heuristic/)
@@ -502,14 +503,14 @@ test('engine: API latency is part of elapsed time and is not double-counted on t
   })
   const a = agent()
   const initial = await engine.processStep(payload(a, [human('Please fix the bug')]), enter())
-  assert.match(initial.content[0].text, /\[token-sense\] Finish this task in 30s\./)
+  assert.match(initial.content[0].text, /User requirement: Finish this task in 30s\./)
   assert.doesNotMatch(initial.content[0].text, /estimated|used|left at injection|deadline/)
   assert.equal(engine.states.get('s1').startedAt, start)
   assert.equal(engine.states.get('s1').deadlineAt, start + 30_000)
   assert.equal(engine.states.get('s1').lastBucket, 1)
   setNow(start + 10_000)
   const reminder = await engine.processStep(payload(a, [], { step: 2 }), enter())
-  assert.match(reminder.content[0].text, /\[token-sense\] 20s left\./)
+  assert.match(reminder.content[0].text, /User requirement: 20s left\./)
 })
 
 test('engine: user can set, extend, shorten, create, and clear a budget without re-estimating', async () => {
@@ -524,12 +525,12 @@ test('engine: user can set, extend, shorten, create, and clear a budget without 
   })
   const a = agent()
   const initial = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
-  assert.match(initial.content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.match(initial.content[0].text, /用户要求：10s 内完成。/)
   const original = engine.states.get('s1')
 
   setNow(start + 10_000)
   const adjusted = await engine.processStep(payload(a, [human('时间调整：2分钟')], { turn: 2 }), enter())
-  assert.match(adjusted.content[0].text, /时间预算调整为 2m 00s。/)
+  assert.match(adjusted.content[0].text, /用户已将时间要求调整为 2m 00s。/)
   assert.equal(estimates, 1)
   assert.equal(engine.states.get('s1'), original)
   assert.equal(original.budgetMs, 120_000)
@@ -539,13 +540,13 @@ test('engine: user can set, extend, shorten, create, and clear a budget without 
 
   setNow(start + 20_000)
   const extended = await engine.processStep(payload(a, [human('延长：1分钟')], { turn: 3 }), enter())
-  assert.match(extended.content[0].text, /时间预算延长为 3m 00s。/)
+  assert.match(extended.content[0].text, /用户已将时间要求延长为 3m 00s。/)
   assert.equal(original.budgetMs, 180_000)
   assert.equal(original.deadlineAt, start + 180_000)
 
   setNow(start + 30_000)
   const shortened = await engine.processStep(payload(a, [human('缩短：1分钟')], { turn: 4 }), enter())
-  assert.match(shortened.content[0].text, /时间预算缩短为 2m 00s。/)
+  assert.match(shortened.content[0].text, /用户已将时间要求缩短为 2m 00s。/)
   assert.equal(original.budgetMs, 120_000)
   assert.equal(original.deadlineAt, start + 120_000)
   assert.equal(estimates, 1)
@@ -555,16 +556,16 @@ test('engine: user can set, extend, shorten, create, and clear a budget without 
 
   setNow(start + 140_000)
   const cleared = await engine.processStep(payload(a, [human('取消时间限制')], { turn: 5 }), enter())
-  assert.match(cleared.content[0].text, /时间预算已取消。/)
+  assert.match(cleared.content[0].text, /用户已取消时间要求。/)
   assert.equal(engine.states.has('s1'), false)
 
   setNow(start + 150_000)
   const noActive = await engine.processStep(payload(a, [human('extend: 1m')], { turn: 6 }), enter())
-  assert.match(noActive.content[0].text, /No active time budget\./)
+  assert.match(noActive.content[0].text, /There is no active time requirement to adjust\./)
   assert.equal(engine.states.has('s1'), false)
 
   const manual = await engine.processStep(payload(a, [human('时间调整：30秒')], { turn: 7 }), enter())
-  assert.match(manual.content[0].text, /时间预算调整为 30s。/)
+  assert.match(manual.content[0].text, /用户已将时间要求调整为 30s。/)
   assert.equal(engine.states.get('s1').method, 'manual')
   assert.equal(engine.states.get('s1').startedAt, start + 150_000)
   assert.equal(engine.states.get('s1').deadlineAt, start + 180_000)
@@ -572,7 +573,7 @@ test('engine: user can set, extend, shorten, create, and clear a budget without 
 
   setNow(start + 160_000)
   const english = await engine.processStep(payload(a, [human('time budget: 1m')], { turn: 8 }), enter())
-  assert.match(english.content[0].text, /Time budget set to 1m 00s\./)
+  assert.match(english.content[0].text, /The user set the time requirement to 1m 00s\./)
   assert.doesNotMatch(english.content[0].text, /used|left/)
   assert.equal(engine.states.get('s1').language, 'en')
 })
@@ -594,7 +595,7 @@ test('engine: Web budget controls update status and queue confirmations for the 
   assert.equal(engine.states.get('ui').deadlineAt, start + 70_000)
   const pending = engine.takePending(payload(a, [], { step: 2 }))
   assert.equal(pending.length, 1)
-  assert.match(pending[0].content[0].text, /时间预算延长为 1m 10s。/)
+  assert.match(pending[0].content[0].text, /时间要求延长为 1m 10s。/)
   assert.equal(engine.takePending(payload(a, [], { step: 3 })).length, 0)
 
   // A new human task replaces a queued confirmation from the previous task.
@@ -630,7 +631,7 @@ test('engine: estimation failure falls back to heuristics instead of blocking th
   })
   const a = agent()
   const initial = await engine.processStep(payload(a, [human('解释一下 Promise')]), enter())
-  assert.match(initial.content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.match(initial.content[0].text, /用户要求：10s 内完成。/)
   assert.doesNotMatch(initial.content[0].text, /估算失败|heuristics|fallback/)
   assert.equal(engine.states.get('s1').fallback, true)
   assert.equal(warnings, 1)
@@ -770,7 +771,7 @@ test('plugin apply: injects an API-estimated notice, preserves decision fields, 
   assert.equal(result.messages.length, 2)
   assert.equal(result.messages[0], claimed)
   assert.equal(result.messages[1].source.kind, 'token-sense')
-  assert.match(result.messages[1].content[0].text, /\[token-sense\] 50s 内做完。/)
+  assert.match(result.messages[1].content[0].text, /用户要求：50s 内完成。/)
   assert.doesNotMatch(result.messages[1].content[0].text, /模型 API|估算|截止|已用/)
   assert.equal(llmCalls.length, 1)
   assert.equal(llmCalls[0].provider, 'test-provider')
@@ -805,7 +806,7 @@ test('plugin apply: missing LLM service falls back to heuristics and logs a warn
   const claimed = human('Please fix the login crash in src/app.ts and add regression tests')
   const result = await registered(payload(a, [claimed]), async () => enter())
   assert.equal(result.messages.length, 1)
-  assert.match(result.messages[0].content[0].text, /^<system-reminder>\n\[token-sense\] Finish this task in /)
+  assert.match(result.messages[0].content[0].text, /^User requirement: Finish this task in /)
   assert.doesNotMatch(result.messages[0].content[0].text, /estimator|heuristics|fallback/)
   assert.equal(warnings, 1)
 })
@@ -836,7 +837,7 @@ test('plugin apply: the default heuristic mode makes no model call', async () =>
   const claimed = human('解释一下 JavaScript 的 Promise 是什么')
   const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
   assert.equal(result.messages.length, 2)
-  assert.match(result.messages[1].content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.match(result.messages[1].content[0].text, /用户要求：10s 内完成。/)
   assert.equal(llmCalls.length, 0)
 })
 
@@ -868,14 +869,14 @@ test('plugin apply: API mode still gives quick answers and poems the local 10s b
     payload(a, [claimed]),
     async () => enter([claimed]),
   )
-  assert.match(explained.messages[1].content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.match(explained.messages[1].content[0].text, /用户要求：10s 内完成。/)
 
   const claimedPoem = human('写一首关于程序员的诗')
   const poem = await preStep(
     payload(a, [claimedPoem], { turn: 2 }),
     async () => enter([claimedPoem]),
   )
-  assert.match(poem.messages[1].content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.match(poem.messages[1].content[0].text, /用户要求：10s 内完成。/)
   assert.equal(llmCalls.length, 0)
 })
 
@@ -927,7 +928,7 @@ test('plugin apply: API mode uses the picker route and caps overestimation above
   const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
   assert.equal(result.messages.length, 2)
   // Local heuristic is 50s; the API answer (900s) is capped at the local ceiling.
-  assert.match(result.messages[1].content[0].text, /\[token-sense\] Finish this task in 50s\./)
+  assert.match(result.messages[1].content[0].text, /User requirement: Finish this task in 50s\./)
   assert.doesNotMatch(result.messages[1].content[0].text, /estimated|3m 10s/)
   assert.equal(llmCalls.length, 1)
   assert.equal(llmCalls[0].provider, 'slot-provider')
@@ -981,7 +982,7 @@ test('plugin apply: registers the time-budget command and delivers its confirmat
 
   const step = await preStep(payload(a, [], { step: 2 }), async () => enter())
   const confirmations = step.messages.filter(message =>
-    /时间预算延长为 1m 10s。/.test(message.content?.[0]?.text ?? ''))
+    /时间要求延长为 1m 10s。/.test(message.content?.[0]?.text ?? ''))
   assert.equal(confirmations.length, 1)
 
   const invalid = registered.handler({ agent: { id: a.id }, rawInput: 'extend nope --lang en' })

@@ -31,9 +31,9 @@ node test\e2e\verify.cjs test\e2e\mock.log test\e2e\run.stdout.jsonl
 
 - Exit code `0`; final answer `E2E_DONE`; turn reason `completed`.
 - No `token-sense-estimate` call occurs: the default heuristic mode is zero-request.
-- The first main call has one `source.kind: token-sense` message containing only a short imperative such as `[token-sense] Finish this task in 15s.`; it has no deadline, elapsed time, estimator label, or adjustment hint.
+- The first main call has one plain user-role `source.kind: token-sense` message such as `User requirement: Finish this task in 15s.`; it has no `<system-reminder>` wrapper, plugin prefix, deadline, elapsed time, estimator label, or adjustment hint.
 - A `pwsh` or `bash` tool call sleeps for 6 seconds.
-- The second main call has the original budget message **and** a short reminder like `[token-sense] 9s left. Wrap up now.` (the exact remaining time moves with elapsed model, tool, and pre-step time around the 6-second sleep). Once the deadline has passed, no further notice is injected; the verifier rejects overdue-result prose.
+- The second main call has the original requirement message **and** a short reminder like `User requirement: 9s left. Wrap up now.` (the exact remaining time moves with elapsed model, tool, and pre-step time around the 6-second sleep). Once the deadline has passed, no further notice is injected; the verifier rejects overdue-result prose.
 
 To exercise API mode, run the same steps with `api-mode.patch.yml`, write the mock log and stdout to separate files, and pass `api` as the third argument to the verifier:
 
@@ -54,6 +54,6 @@ dsh $profile --patch (Join-Path $root 'test\e2e\token-sense.patch.yml') --patch 
 node test\e2e\verify.cjs test\e2e\mock-ui.log test\e2e\run-ui.stdout.jsonl ui
 ```
 
-This run has no `token-sense-estimate` call, starts with the 15-second heuristic budget, and the second main call contains the `时间预算延长为 2m 15s。` confirmation. The `/time-budget` command text itself must not appear as an ordinary chat message.
+This run has no `token-sense-estimate` call, starts with the 15-second heuristic budget, and the second main call contains the `用户已将时间要求延长为 2m 15s。` confirmation. The `/time-budget` command text itself must not appear as an ordinary chat message.
 
 Afterward remove the test profile directory under `$DSH_HOME/profiles/$profile`, the logged test sessions, the `mock*.log`, `run*.stdout.jsonl`, and `run*.stderr.txt` files.

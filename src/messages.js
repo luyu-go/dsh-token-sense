@@ -1,4 +1,4 @@
-/** Short, cache-friendly user-role notices for the main Agent. */
+/** Short, direct user-role notices for the main Agent. */
 
 import { randomUUID } from 'node:crypto'
 
@@ -16,14 +16,17 @@ function boundSummary(summary) {
 
 /**
  * Create the immutable user message shape DSH admits through pre-step.
- * @param {string} body reminder text without the outer system-reminder frame.
+ * The text is deliberately plain user text: no system-reminder wrapper and no
+ * plugin prefix, so the main model treats it like a direct user requirement.
+ * Provenance stays in `source` for the UI and audit trail.
+ * @param {string} body notice text.
  * @param {string} summary one-line source summary.
  */
 export function createUserNotice(body, summary) {
   return deepFreeze({
     id: randomUUID(),
     role: 'user',
-    content: [{ type: 'text', text: `<system-reminder>\n${body}\n</system-reminder>` }],
+    content: [{ type: 'text', text: body }],
     source: { kind: 'token-sense', form: 'notice', summary: boundSummary(summary) },
   })
 }
@@ -32,7 +35,7 @@ export function createUserNotice(body, summary) {
  * Detect the reminder language from the task text unless config pins one.
  * @param {'auto' | 'zh' | 'en'} preference configured language.
  * @param {string} text current task text.
- * @returns {'zh' | 'en'} selected language.
+ * @returns {'zh' | 'en'} current language.
  */
 export function pickLanguage(preference, text) {
   if (preference === 'zh' || preference === 'en') return preference
@@ -53,21 +56,21 @@ export function formatDuration(value) {
 }
 
 /**
- * Build the first budget notice for a newly detected human task.
+ * Build the first requirement notice for a newly detected human task.
  * Keep this to one short imperative: long advisory prose gets ignored.
  * @param {object} input task timing facts.
  */
 export function buildInitialMessage(input) {
   const { language, budgetSeconds, deadlineAt, now } = input
-  const budget = formatDuration(budgetSeconds)
+  const limit = formatDuration(budgetSeconds)
   if (now >= deadlineAt) {
     return language === 'zh'
-      ? createUserNotice(`[token-sense] ${budget} 时间到，立即交付当前结果。`, '时间已到，立即交付')
-      : createUserNotice(`[token-sense] Time is up after ${budget}. Deliver the current result now.`, 'Time is up; deliver now')
+      ? createUserNotice(`用户要求 ${limit} 内完成，但时间已到。立即交付当前结果。`, '时间已到，立即交付')
+      : createUserNotice(`The user required this task to be finished in ${limit}, but time is up. Deliver the current result now.`, 'Time is up; deliver now')
   }
   return language === 'zh'
-    ? createUserNotice(`[token-sense] ${budget} 内做完。`, `时间预算 ${budget}`)
-    : createUserNotice(`[token-sense] Finish this task in ${budget}.`, `Finish in ${budget}`)
+    ? createUserNotice(`用户要求：${limit} 内完成。`, `用户要求 ${limit} 内完成`)
+    : createUserNotice(`User requirement: Finish this task in ${limit}.`, `Finish in ${limit}`)
 }
 
 /**
@@ -81,52 +84,52 @@ export function buildCountdownMessage(input) {
   const remaining = formatDuration(remainingSeconds)
   if (remainingSeconds === 0) {
     return language === 'zh'
-      ? createUserNotice('[token-sense] 时间到，立即交付当前结果。', '时间到，立即交付')
-      : createUserNotice('[token-sense] Time is up. Deliver the current result now.', 'Time is up; deliver now')
+      ? createUserNotice('用户要求：时间到，立即交付当前结果。', '时间到，立即交付')
+      : createUserNotice('User requirement: time is up. Deliver the current result now.', 'Time is up; deliver now')
   }
   if (language === 'zh') {
     return createUserNotice(
-      urgent ? `[token-sense] 只剩 ${remaining}，马上收尾。` : `[token-sense] 还剩 ${remaining}。`,
-      urgent ? `只剩 ${remaining}，马上收尾` : `还剩 ${remaining}`,
+      urgent ? `用户要求：只剩 ${remaining}，立即收尾。` : `用户要求：还剩 ${remaining}。`,
+      urgent ? `只剩 ${remaining}，立即收尾` : `还剩 ${remaining}`,
     )
   }
   return createUserNotice(
-    urgent ? `[token-sense] ${remaining} left. Wrap up now.` : `[token-sense] ${remaining} left.`,
+    urgent ? `User requirement: ${remaining} left. Wrap up now.` : `User requirement: ${remaining} left.`,
     urgent ? `${remaining} left; wrap up` : `${remaining} left`,
   )
 }
 
 /**
- * Confirm a user-requested budget change (set, extend, shorten, or clear).
- * @param {object} input changed timing facts and whether a budget exists.
+ * Confirm a user-requested time change (set, extend, shorten, or clear).
+ * @param {object} input changed timing facts and whether a requirement exists.
  */
 export function buildAdjustmentMessage(input) {
   const { language, action, active, budgetSeconds = 0, deadlineAt = 0, now = 0 } = input
   if (action === 'clear') {
     if (!active) {
       return language === 'zh'
-        ? createUserNotice('[token-sense] 当前没有时间预算，无需取消。', '没有可取消的预算')
-        : createUserNotice('[token-sense] There is no active time budget to clear.', 'No active time budget')
+        ? createUserNotice('当前没有生效的时间要求。', '没有可取消的时间要求')
+        : createUserNotice('There is no active time requirement.', 'No active time requirement')
     }
     return language === 'zh'
-      ? createUserNotice('[token-sense] 时间预算已取消。', '时间预算已取消')
-      : createUserNotice('[token-sense] Time budget cleared.', 'Time budget cleared')
+      ? createUserNotice('用户已取消时间要求。', '时间要求已取消')
+      : createUserNotice('The user cleared the time requirement.', 'Time requirement cleared')
   }
   if (!active) {
     return language === 'zh'
-      ? createUserNotice('[token-sense] 当前没有时间预算。', '没有可调整的预算')
-      : createUserNotice('[token-sense] No active time budget.', 'No active time budget')
+      ? createUserNotice('当前没有可调整的时间要求。', '没有可调整的时间要求')
+      : createUserNotice('There is no active time requirement to adjust.', 'No active time requirement')
   }
 
-  const budget = formatDuration(budgetSeconds)
+  const limit = formatDuration(budgetSeconds)
   const verbZh = action === 'extend' ? '延长' : action === 'shorten' ? '缩短' : '调整'
   const verbEn = action === 'extend' ? 'extended' : action === 'shorten' ? 'shortened' : 'set'
   if (now >= deadlineAt) {
     return language === 'zh'
-      ? createUserNotice(`[token-sense] 时间预算${verbZh}为 ${budget}，时间已到，立即交付当前结果。`, `时间预算${verbZh}为 ${budget}，时间已到`)
-      : createUserNotice(`[token-sense] Time budget ${verbEn} to ${budget}; time is up. Deliver the current result now.`, `Time budget ${verbEn} to ${budget}; time is up`)
+      ? createUserNotice(`用户已将时间要求${verbZh}为 ${limit}，时间已到。立即交付当前结果。`, `时间要求${verbZh}为 ${limit}，时间已到`)
+      : createUserNotice(`The user ${verbEn} the time requirement to ${limit}; time is up. Deliver the current result now.`, `Time requirement ${verbEn} to ${limit}; time is up`)
   }
   return language === 'zh'
-    ? createUserNotice(`[token-sense] 时间预算${verbZh}为 ${budget}。`, `时间预算${verbZh}为 ${budget}`)
-    : createUserNotice(`[token-sense] Time budget ${verbEn} to ${budget}.`, `Time budget ${verbEn} to ${budget}`)
+    ? createUserNotice(`用户已将时间要求${verbZh}为 ${limit}。`, `时间要求${verbZh}为 ${limit}`)
+    : createUserNotice(`The user ${verbEn} the time requirement to ${limit}.`, `Time requirement ${verbEn} to ${limit}`)
 }
