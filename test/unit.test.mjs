@@ -168,6 +168,10 @@ test('heuristic: zero-token estimates are bounded, rounded, and deterministic', 
   const techPoem = estimateHeuristic({ text: '写一首关于程序员的诗' }, LIMITS)
   assert.equal(techPoem.category, 'answer')
   assert.equal(techPoem.seconds, 10)
+  const directAnswer = estimateHeuristic({
+    text: '回答，不进行操作，有没有使用插件github cli优化token，同时，为什么npm没有自述',
+  }, LIMITS)
+  assert.equal(directAnswer.seconds, 10)
   const joke = estimateHeuristic({ text: '写个笑话' }, LIMITS)
   assert.equal(joke.category, 'answer')
   assert.equal(joke.seconds, 10)

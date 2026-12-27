@@ -58,6 +58,10 @@ const CREATIVE_ACTION = /^(?:(?:请|帮我|麻烦|给我|请你)\s*)?(?:写|作|
 const TECHNICAL_SCOPE = /代码|程序|脚本|项目|文件|接口|数据库|报错|异常|函数|变量|算法|架构|模块|插件|\bbug\b|\berror\b|\bcode\b|\bscript\b|\bprogram\b|\bproject\b|\bfile\b|\bapi\b|\bfunction\b|\bclass\b|\bcomponent\b|\bplugin\b|服务器|\bserver\b|前端|\bfrontend\b|后端|\bbackend\b/i
 const GREETING = /^(?:(?:hi|hello|hey|ok|thanks?|thank you)\b|(?:你好|您好|嗨|在吗|哈喽|嗨喽|谢谢|好的))[!！。.?\s]*$/iu
 const SMALL_TASK = /错别字|拼写|\btypo\b|重命名|\brename\b|格式化|\bformat(?:ting)?\b|缩进|加注释|一行|one[- ]line|小改|small change|quick fix|simple fix|轻微|只要改|仅改|改个名字/i
+// A question that explicitly says "answer only / do not act" is still a
+// one-response task even when it mentions plugin, token, npm, or multiple
+// "and also..." question clauses.
+const DIRECT_ANSWER = /^(?:请)?(?:直接)?回答[，,：:。\s]|不(?:要|用|需要|必)?(?:进行)?操作|不要动手|只(?:需)?回答|仅回答|\banswer only\b|\bjust answer\b|\bno (?:action|tools?)\b/i
 const SIMPLE_ADD = /添加|新增|增加|加上|加个|加一个|配置(?:一?下|个)?|设置(?:一?下|个)?|\badd\b|\binsert\b|\bconfigure\b|\bset up\b|\bcreate\b/i
 const COMPLEX_ADD = /数据库|\bdatabase\b|\boauth\b|登录|认证|授权|权限|\bauth(?:entication|orization)?\b|流式|\bstream(?:ing)?\b|并发|\bconcurren(?:cy|t)\b|缓存|\bcach(?:e|ing)\b|定时|\bschedu(?:le|ler)\b|持久化|\bpersist(?:ence|ent)\b|前端|\bfrontend\b|\bui\b|\breact\b|\bvue\b|后端|\bbackend\b|\bserver\b|\bcli\b|桌面|\bdesktop\b|\belectron\b|\bwebhook\b|\bmcp\b|重构|迁移|\brefactor|\bmigrat|\b(?:build|create|implement|develop|write)\b.*\bplugin\b|(?:开发|创建|实现|写).{0,8}(?:插件|plugin)/i
 const QUICK_WORDS = /简单|容易|快速|尽快|小改|只要|仅需|轻量|\bquick(?:ly)?\b|\bsimple\b|\btiny\b|\bminimal\b|just a/i
@@ -137,17 +141,18 @@ export function estimateHeuristic(input, limits) {
   const listItems = Math.max(count(LIST_LINE_RE, text), count(SEQUENCE_RE, text))
   const largeScope = matchesAny(LARGE_SCOPE, text)
   const multiStep = matchesAny(MULTI_STEP, text)
+  const directAnswerRequest = DIRECT_ANSWER.test(text)
   const quickEligible = attachments.images === 0
     && attachments.files === 0
     && files.size === 0
     && listItems < 3
     && length <= 300
     && largeScope === 0
-    && multiStep === 0
+    && (multiStep === 0 || directAnswerRequest)
   const creativeRequest = quickEligible && CREATIVE_ACTION.test(text)
   // These are scope constraints, not predictions: a pure question, explanation,
   // or poem is answered directly in one step, so it gets the shortest time box.
-  const quickAnswer = quickEligible && (creativeRequest || (
+  const quickAnswer = quickEligible && (creativeRequest || directAnswerRequest || (
     categories.length === 0
     && (EXPLAIN_ONLY.test(text) || QUICK_ANSWER.test(text))
     && !TECHNICAL_SCOPE.test(text)
