@@ -1,0 +1,30 @@
+# dsh-token-sense bundle: install the Host plugin and an optional model
+# preference row. The preference row lets DSH's Plugins settings pick an
+# existing model for API mode. The Host also registers a direct `/time-budget`
+# command for the Web control and text users; it creates no chat message and
+# the plugin never registers a model tool or a waking timer.
+- insert:
+    - id: auxiliary-model-token-sense-estimate
+      name: '@deepseek-ai/dsh-auxiliary-model/slot'
+      config: {}
+    - id: token-sense
+      name: 'dsh-token-sense'
+      config:
+        # heuristic (default) = no extra model request and no API cost.
+        # api = one small auxiliary model call for hands-on new tasks; direct
+        # answers, explanations, and short poems/jokes still keep a fixed 10s
+        # local box. The model is the Token Sense selection under Plugins
+        # settings, apiProvider/apiModel when both are set, or the current
+        # conversation model.
+        estimator: heuristic
+        reminderIntervalSeconds: 5
+        language: auto
+        apiProvider: ''
+        apiModel: ''
+        apiTimeoutMs: 8000
+        apiMaxOutputTokens: 512
+        apiContextMessages: 4
+        apiMaxHeuristicMultiple: 1
+        minSeconds: 10
+        maxSeconds: 900
+        includeSubagents: false

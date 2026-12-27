@@ -1,0 +1,87 @@
+/** Configuration defaults and dependency-free validation for Token Sense. */
+
+export const DEFAULT_CONFIG = Object.freeze({
+  estimator: 'heuristic',
+  reminderIntervalSeconds: 5,
+  language: 'auto',
+  apiProvider: '',
+  apiModel: '',
+  apiTimeoutMs: 8000,
+  apiMaxOutputTokens: 512,
+  apiContextMessages: 4,
+  apiMaxHeuristicMultiple: 1,
+  minSeconds: 10,
+  maxSeconds: 900,
+  includeSubagents: false,
+})
+
+const KNOWN_KEYS = new Set(Object.keys(DEFAULT_CONFIG))
+
+function integer(raw, key, minimum, maximum) {
+  const value = raw[key]
+  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+    throw new TypeError(`token-sense: ${key} must be an integer from ${minimum} to ${maximum}, got ${JSON.stringify(value)}`)
+  }
+  return value
+}
+
+function string(raw, key, maximumLength = 256) {
+  const value = raw[key]
+  if (typeof value !== 'string' || value.length > maximumLength) {
+    throw new TypeError(`token-sense: ${key} must be a string of at most ${maximumLength} characters`)
+  }
+  return value.trim()
+}
+
+function positiveNumber(raw, key, minimum, maximum) {
+  const value = raw[key]
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum || value > maximum) {
+    throw new TypeError(`token-sense: ${key} must be a number from ${minimum} to ${maximum}, got ${JSON.stringify(value)}`)
+  }
+  return value
+}
+
+/**
+ * Merge raw Loader config with defaults and reject invalid or misspelled fields.
+ * @param {unknown} input row config supplied by the Cordis Loader.
+ * @returns {Readonly<typeof DEFAULT_CONFIG>} normalized settings.
+ */
+export function normalizeConfig(input) {
+  if (input !== undefined && input !== null && (typeof input !== 'object' || Array.isArray(input))) {
+    throw new TypeError('token-sense: config must be a mapping')
+  }
+  const raw = { ...DEFAULT_CONFIG, ...(input ?? {}) }
+  for (const key of Object.keys(input ?? {})) {
+    if (!KNOWN_KEYS.has(key)) throw new TypeError(`token-sense: unknown config key ${JSON.stringify(key)}`)
+  }
+  if (!['api', 'heuristic'].includes(raw.estimator)) {
+    throw new TypeError('token-sense: estimator must be "api" or "heuristic"')
+  }
+  if (!['auto', 'zh', 'en'].includes(raw.language)) {
+    throw new TypeError('token-sense: language must be "auto", "zh", or "en"')
+  }
+  if (typeof raw.includeSubagents !== 'boolean') {
+    throw new TypeError('token-sense: includeSubagents must be a boolean')
+  }
+  const minSeconds = integer(raw, 'minSeconds', 5, 3600)
+  const maxSeconds = integer(raw, 'maxSeconds', minSeconds, 86400)
+  const apiProvider = string(raw, 'apiProvider')
+  const apiModel = string(raw, 'apiModel')
+  if ((apiProvider === '') !== (apiModel === '')) {
+    throw new TypeError('token-sense: apiProvider and apiModel must be set together or both left empty')
+  }
+  return Object.freeze({
+    estimator: raw.estimator,
+    reminderIntervalSeconds: integer(raw, 'reminderIntervalSeconds', 1, 3600),
+    language: raw.language,
+    apiProvider,
+    apiModel,
+    apiTimeoutMs: integer(raw, 'apiTimeoutMs', 500, 60000),
+    apiMaxOutputTokens: integer(raw, 'apiMaxOutputTokens', 64, 2048),
+    apiContextMessages: integer(raw, 'apiContextMessages', 0, 20),
+    apiMaxHeuristicMultiple: positiveNumber(raw, 'apiMaxHeuristicMultiple', 1, 10),
+    minSeconds,
+    maxSeconds,
+    includeSubagents: raw.includeSubagents,
+  })
+}

@@ -1,0 +1,1010 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+
+import { apply } from '../index.js'
+import { ApiEstimateError, buildApiPrompt, estimateWithApi, parseApiEstimate } from '../src/api.js'
+import { DEFAULT_CONFIG, normalizeConfig } from '../src/config.js'
+import { TaskSenseEngine, attachmentCounts, isHumanMessage, isSubagent } from '../src/engine.js'
+import { estimateHeuristic } from '../src/heuristic.js'
+import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, createUserNotice, formatDuration, pickLanguage } from '../src/messages.js'
+import { parseTimeCommand, parseTimeDuration } from '../src/time-command.js'
+import { invalidDurationText, parseBudgetControl, usageText } from '../src/ui-command.js'
+
+const LIMITS = { minSeconds: 10, maxSeconds: 900 }
+
+function human(text, extras = []) {
+  return {
+    id: `m-${Math.random()}`,
+    role: 'user',
+    content: [{ type: 'text', text }, ...extras],
+    source: { kind: 'user' },
+  }
+}
+
+function agent(id = 's1', origin = 'web') {
+  const messages = []
+  return {
+    id,
+    session: {
+      id,
+      header: { origin },
+      deriveMessages: () => messages,
+      push: message => messages.push(message),
+    },
+  }
+}
+
+function payload(agentValue, messages, options = {}) {
+  return {
+    agent: agentValue,
+    messages,
+    turn: options.turn ?? 1,
+    step: options.step ?? 1,
+    signal: options.signal ?? new AbortController().signal,
+    modelSelection: options.modelSelection ?? { provider: 'test-provider', model: 'test-model' },
+  }
+}
+
+function enter(messages = []) {
+  return { kind: 'enter', messages, startsRequestSeries: true }
+}
+
+function engineWith(overrides = {}, dependencies = {}) {
+  const config = normalizeConfig({ estimator: 'heuristic', ...overrides })
+  let now = dependencies.now ?? 1_000_000
+  const engine = new TaskSenseEngine({
+    config,
+    now: () => (typeof now === 'function' ? now() : now),
+    estimateTask: dependencies.estimateTask ?? (async ({ heuristic }) => ({ ...heuristic, method: 'heuristic' })),
+    warn: dependencies.warn ?? (() => {}),
+  })
+  return { engine, config, setNow: value => { now = value }, getNow: () => (typeof now === 'function' ? now() : now) }
+}
+
+test('config: defaults, overrides, and validation', () => {
+  assert.deepEqual(normalizeConfig(undefined), DEFAULT_CONFIG)
+  assert.equal(DEFAULT_CONFIG.estimator, 'heuristic')
+  assert.equal(normalizeConfig(undefined).estimator, 'heuristic')
+  assert.equal(DEFAULT_CONFIG.apiMaxHeuristicMultiple, 1)
+  assert.equal(DEFAULT_CONFIG.minSeconds, 10)
+  assert.equal(DEFAULT_CONFIG.maxSeconds, 900)
+  const config = normalizeConfig({
+    estimator: 'heuristic',
+    reminderIntervalSeconds: 7,
+    language: 'zh',
+    includeSubagents: true,
+    minSeconds: 45,
+    maxSeconds: 900,
+    apiMaxHeuristicMultiple: 1.5,
+    apiProvider: '  provider-a ',
+    apiModel: ' model-b ',
+  })
+  assert.equal(config.reminderIntervalSeconds, 7)
+  assert.equal(config.apiProvider, 'provider-a')
+  assert.equal(config.apiModel, 'model-b')
+  assert.equal(config.apiMaxHeuristicMultiple, 1.5)
+  assert(Object.isFrozen(config))
+  assert.throws(() => normalizeConfig({ estimator: 'magic' }), /estimator/)
+  assert.throws(() => normalizeConfig({ reminderIntervalSeconds: 0 }), /reminderIntervalSeconds/)
+  assert.throws(() => normalizeConfig({ minSeconds: 100, maxSeconds: 90 }), /maxSeconds/)
+  assert.throws(() => normalizeConfig({ includeSubagents: 'false' }), /includeSubagents/)
+  assert.throws(() => normalizeConfig({ apiProvider: 'provider-a' }), /set together/)
+  assert.throws(() => normalizeConfig({ apiModel: 'model-b' }), /set together/)
+  assert.throws(() => normalizeConfig({ apiMaxHeuristicMultiple: 0.5 }), /apiMaxHeuristicMultiple/)
+  assert.throws(() => normalizeConfig({ typoKey: true }), /unknown config key/)
+  assert.throws(() => normalizeConfig('bad'), /must be a mapping/)
+})
+
+test('time commands: durations, explicit commands, natural phrasing, and non-commands', () => {
+  assert.equal(parseTimeDuration('5分钟'), 300)
+  assert.equal(parseTimeDuration('2m'), 120)
+  assert.equal(parseTimeDuration('90 seconds'), 90)
+  assert.equal(parseTimeDuration('2 more minutes'), 120)
+  assert.equal(parseTimeDuration('半小时'), 1800)
+  assert.equal(parseTimeDuration('半分钟'), 30)
+  assert.equal(parseTimeDuration('0.5小时'), 1800)
+  assert.equal(parseTimeDuration('5'), undefined)
+  assert.equal(parseTimeDuration(''), undefined)
+  assert.equal(parseTimeDuration('2 days'), undefined)
+
+  assert.deepEqual(parseTimeCommand('时间调整：5分钟'), { action: 'set', seconds: 300 })
+  assert.deepEqual(parseTimeCommand('把本次任务时间调整为 2m'), { action: 'set', seconds: 120 })
+  assert.deepEqual(parseTimeCommand('缩短到2分钟'), { action: 'set', seconds: 120 })
+  assert.deepEqual(parseTimeCommand('把时间缩短到2分钟'), { action: 'set', seconds: 120 })
+  assert.deepEqual(parseTimeCommand('time budget: 5m'), { action: 'set', seconds: 300 })
+  assert.deepEqual(parseTimeCommand('set the time limit to 90 seconds'), { action: 'set', seconds: 90 })
+  assert.deepEqual(parseTimeCommand('延长：2分钟'), { action: 'extend', seconds: 120 })
+  assert.deepEqual(parseTimeCommand('再给我 1 分钟'), { action: 'extend', seconds: 60 })
+  assert.deepEqual(parseTimeCommand('extend: 2m'), { action: 'extend', seconds: 120 })
+  assert.deepEqual(parseTimeCommand('give me 2 more minutes'), { action: 'extend', seconds: 120 })
+  assert.deepEqual(parseTimeCommand('缩短：1分钟'), { action: 'shorten', seconds: 60 })
+  assert.deepEqual(parseTimeCommand('shorten by 1m'), { action: 'shorten', seconds: 60 })
+  assert.deepEqual(parseTimeCommand('取消时间限制'), { action: 'clear' })
+  assert.deepEqual(parseTimeCommand('clear budget'), { action: 'clear' })
+  assert.deepEqual(parseTimeCommand('Cancelled the time limit'), undefined)
+
+  assert.equal(parseTimeCommand('给我写一个 5 分钟的脚本'), undefined)
+  assert.equal(parseTimeCommand('这个任务已经做了 5 分钟'), undefined)
+  assert.equal(parseTimeCommand('把时间改为5分钟，然后修 bug'), undefined)
+  assert.equal(parseTimeCommand('5分钟'), undefined)
+  assert.equal(parseTimeCommand('你好'), undefined)
+  assert.equal(parseTimeCommand(''), undefined)
+})
+
+test('UI command: parses durations, actions, language hints, and usage errors', () => {
+  assert.deepEqual(parseBudgetControl(''), { action: 'status', language: undefined })
+  assert.deepEqual(parseBudgetControl('status --lang zh'), { action: 'status', language: 'zh' })
+  assert.deepEqual(parseBudgetControl('5m --lang en'), { action: 'set', seconds: 300, language: 'en' })
+  assert.deepEqual(parseBudgetControl('set 90s --lang zh'), { action: 'set', seconds: 90, language: 'zh' })
+  assert.deepEqual(parseBudgetControl('extend 2m --lang en'), { action: 'extend', seconds: 120, language: 'en' })
+  assert.deepEqual(parseBudgetControl('shorten 1m --lang zh'), { action: 'shorten', seconds: 60, language: 'zh' })
+  assert.deepEqual(parseBudgetControl('clear --lang zh'), { action: 'clear', language: 'zh' })
+  assert.deepEqual(parseBudgetControl('extend nope --lang zh'), { action: 'invalid', reason: 'duration', language: 'zh' })
+  assert.deepEqual(parseBudgetControl('set --lang zh'), { action: 'invalid', reason: 'duration', language: 'zh' })
+  assert.deepEqual(parseBudgetControl('clear extra'), { action: 'invalid', reason: 'syntax', language: undefined })
+  assert.deepEqual(parseBudgetControl('unknown --lang en'), { action: 'invalid', reason: 'syntax', language: 'en' })
+  assert.equal(usageText('zh'), '用法：/time-budget [5m | extend 2m | shorten 1m | clear | status]')
+  assert.match(usageText('en'), /^Usage: \/time-budget/)
+  assert.equal(invalidDurationText('zh'), '时长无效。请输入例如 5m、90s 或 1h。')
+  assert.match(invalidDurationText('en'), /^Invalid duration\./)
+})
+
+test('heuristic: zero-token estimates are bounded, rounded, and deterministic', () => {
+  const explain = estimateHeuristic({ text: '解释一下 JavaScript 的 Promise 是什么' }, LIMITS)
+  assert.equal(explain.category, 'explain')
+  assert.equal(explain.confidence, 'high')
+  assert.equal(explain.seconds, 10)
+  assert.equal(explain.category, 'explain')
+  assert.deepEqual(estimateHeuristic({ text: '解释一下 JavaScript 的 Promise 是什么' }, LIMITS), explain)
+  assert.equal(explain.seconds % 5, 0)
+
+  const quickQuestion = estimateHeuristic({ text: '李清照是哪个朝代的？' }, LIMITS)
+  assert.equal(quickQuestion.category, 'answer')
+  assert.equal(quickQuestion.seconds, 10)
+  const poem = estimateHeuristic({ text: '写一首关于春天的诗' }, LIMITS)
+  assert.equal(poem.category, 'answer')
+  assert.equal(poem.seconds, 10)
+  const techPoem = estimateHeuristic({ text: '写一首关于程序员的诗' }, LIMITS)
+  assert.equal(techPoem.category, 'answer')
+  assert.equal(techPoem.seconds, 10)
+  const joke = estimateHeuristic({ text: '写个笑话' }, LIMITS)
+  assert.equal(joke.category, 'answer')
+  assert.equal(joke.seconds, 10)
+  const codeExplanation = estimateHeuristic({ text: '解释一下 src/app.ts 里的登录代码' }, LIMITS)
+  assert.equal(codeExplanation.category, 'code-explain')
+  assert.equal(codeExplanation.seconds, 30)
+
+  assert.equal(estimateHeuristic({ text: '你好' }, LIMITS).category, 'greeting')
+  assert.equal(estimateHeuristic({ text: '你好' }, LIMITS).seconds, 15)
+  assert.equal(estimateHeuristic({ text: '帮我修复 README 的错别字' }, LIMITS).category, 'small')
+  assert.equal(estimateHeuristic({ text: '帮我修复 README 的错别字' }, LIMITS).seconds, 15)
+  assert.equal(estimateHeuristic({ text: '' }, LIMITS).category, 'empty')
+  assert.equal(estimateHeuristic({ text: '', attachments: { images: 2 } }, LIMITS).category, 'general')
+
+  const fix = estimateHeuristic({ text: '帮我修复 src/app.ts 的登录崩溃，并补上回归测试' }, LIMITS)
+  assert.equal(fix.category, 'fix')
+  assert(fix.seconds >= 40 && fix.seconds <= 90)
+  assert.equal(fix.seconds % 5, 0)
+
+  const smallFeature = estimateHeuristic({
+    text: '开发一个 DSH 插件，支持 API 估算、每 5 秒提醒和配置管理，并完成测试',
+  }, LIMITS)
+  const largeFeature = estimateHeuristic({
+    text: `重构并迁移整个项目，集成数据库、OAuth 登录和 Webhook，补充全面测试并验证边界情况与异常处理。\n`
+      + '1. 先梳理所有模块和依赖\n2. 重写核心服务\n3. 更新前端页面和 API\n4. 添加并发缓存与持久化\n5. 完成回归测试和文档\n'
+      + 'src/a.ts src/b.ts src/c.ts src/d.ts src/e.ts src/f.ts README.md package.json',
+  }, LIMITS)
+  assert.equal(smallFeature.seconds, 80)
+  assert(largeFeature.seconds > smallFeature.seconds)
+  assert(largeFeature.seconds <= LIMITS.maxSeconds)
+  assert.equal(largeFeature.seconds % 5, 0)
+
+  const addModel = estimateHeuristic({ text: '我添加个dsh模型' }, LIMITS)
+  assert.equal(addModel.category, 'small-add')
+  assert.equal(addModel.seconds, 25)
+  const addModelWithChatter = estimateHeuristic({
+    text: '我添加个dsh模型，你给预算 5m 35s，正常40s左右就可以完工（这边是辅助模型版，启发版没测试）',
+  }, LIMITS)
+  assert.equal(addModelWithChatter.category, 'small-add')
+  assert(addModelWithChatter.seconds >= 25 && addModelWithChatter.seconds <= 35)
+  assert.equal(estimateHeuristic({ text: '弄个图标，npm token 也搞好了' }, LIMITS).seconds, 15)
+
+  assert.equal(estimateHeuristic({ text: '开发一个完整插件，包含测试、API、并发和持久化' }, { minSeconds: 5, maxSeconds: 20 }).seconds, 20)
+  assert.equal(estimateHeuristic({ text: '解释一下这个函数' }, { minSeconds: 60, maxSeconds: 120 }).seconds, 60)
+})
+
+test('heuristic: attachments and list items add bounded work; prior turns do not inflate a new task', () => {
+  const base = estimateHeuristic({ text: '开发一个数据导出功能并完成测试' }, LIMITS)
+  const withInputs = estimateHeuristic({
+    text: '开发一个数据导出功能并完成测试',
+    attachments: { images: 2, files: 1 },
+    turn: 10,
+  }, LIMITS)
+  assert(withInputs.seconds > base.seconds)
+  assert.equal(estimateHeuristic({ text: '开发一个数据导出功能并完成测试', turn: 20 }, LIMITS).seconds, base.seconds)
+  const list = estimateHeuristic({
+    text: '开发一个数据导出功能并完成测试\n1. 添加接口\n2. 添加页面\n3. 添加导出\n4. 添加测试',
+  }, LIMITS)
+  assert(list.seconds > base.seconds)
+})
+
+test('language, duration, and message helpers', () => {
+  assert.equal(pickLanguage('auto', '请修复这个 bug'), 'zh')
+  assert.equal(pickLanguage('auto', 'Please fix this bug'), 'en')
+  assert.equal(pickLanguage('en', '请修复这个 bug'), 'en')
+  assert.equal(pickLanguage('zh', 'Please fix this bug'), 'zh')
+  assert.equal(formatDuration(0), '0s')
+  assert.equal(formatDuration(59), '59s')
+  assert.equal(formatDuration(60), '1m 00s')
+  assert.equal(formatDuration(3599), '59m 59s')
+  assert.equal(formatDuration(3600), '1h 00m')
+  assert.equal(formatDuration(3661), '1h 01m')
+
+  const notice = createUserNotice('[token-sense] short', 'summary')
+  assert.equal(notice.role, 'user')
+  assert.equal(notice.source.kind, 'token-sense')
+  assert.match(notice.content[0].text, /^<system-reminder>\n/)
+  assert(Object.isFrozen(notice))
+  assert(Object.isFrozen(notice.content))
+  assert(Object.isFrozen(notice.content[0]))
+})
+
+test('initial budget notices are one short imperative', () => {
+  const at = Date.parse('2026-12-27T08:00:00Z')
+  const zh = buildInitialMessage({
+    language: 'zh', budgetSeconds: 15, startedAt: at, deadlineAt: at + 15_000, now: at,
+    method: 'api', fallback: false, intervalSeconds: 5,
+  })
+  assert.equal(zh.content[0].text, '<system-reminder>\n[token-sense] 15s 内做完。\n</system-reminder>')
+  assert.doesNotMatch(zh.content[0].text, /时间预算|截止|已用|剩余|估算|调整|超时/)
+  const en = buildInitialMessage({
+    language: 'en', budgetSeconds: 90, startedAt: at, deadlineAt: at + 90_000, now: at,
+    method: 'heuristic', fallback: true, intervalSeconds: 5,
+  })
+  assert.equal(en.content[0].text, '<system-reminder>\n[token-sense] Finish this task in 1m 30s.\n</system-reminder>')
+
+  const delayed = buildInitialMessage({
+    language: 'zh', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 7_000,
+    method: 'api', fallback: false, intervalSeconds: 5,
+  })
+  assert.match(delayed.content[0].text, /\[token-sense\] 30s 内做完。/)
+  const exhausted = buildInitialMessage({
+    language: 'en', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 40_000,
+    method: 'api', fallback: false, intervalSeconds: 5,
+  })
+  assert.match(exhausted.content[0].text, /Time is up after 30s\. Deliver the current result now\./)
+  assert.doesNotMatch(exhausted.content[0].text, /over by|deadline|used|elapsed/)
+
+  const countdown = buildCountdownMessage({ language: 'zh', budgetSeconds: 360, startedAt: at, deadlineAt: at + 360_000, now: at + 100_000, urgent: false })
+  assert.equal(countdown.content[0].text, '<system-reminder>\n[token-sense] 还剩 4m 20s。\n</system-reminder>')
+  const urgent = buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 45_000, urgent: true })
+  assert.equal(urgent.content[0].text, '<system-reminder>\n[token-sense] 15s left. Wrap up now.\n</system-reminder>')
+  const exact = buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 60_000, urgent: false })
+  assert.match(exact.content[0].text, /Time is up\. Deliver the current result now\./)
+  const overdue = buildCountdownMessage({ language: 'zh', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 62_000, urgent: false })
+  assert.doesNotMatch(overdue.content[0].text, /超时|overdue|62s/)
+  assert(overdue.source.summary.length <= 120)
+})
+
+test('adjustment notices confirm a changed budget without deadline or usage prose', () => {
+  const at = Date.parse('2026-12-27T08:00:00Z')
+  const extended = buildAdjustmentMessage({
+    language: 'en', action: 'extend', active: true,
+    budgetSeconds: 180, startedAt: at, deadlineAt: at + 180_000, now: at + 20_000, intervalSeconds: 5,
+  })
+  assert.equal(extended.content[0].text, '<system-reminder>\n[token-sense] Time budget extended to 3m 00s.\n</system-reminder>')
+
+  const expired = buildAdjustmentMessage({
+    language: 'zh', action: 'set', active: true,
+    budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 70_000, intervalSeconds: 5,
+  })
+  assert.match(expired.content[0].text, /时间预算调整为 1m 00s，时间已到，立即交付当前结果。/)
+  assert.doesNotMatch(expired.content[0].text, /已超时|已超过|已用/)
+
+  const cleared = buildAdjustmentMessage({ language: 'zh', action: 'clear', active: true })
+  assert.match(cleared.content[0].text, /时间预算已取消。/)
+  const none = buildAdjustmentMessage({ language: 'en', action: 'shorten', active: false })
+  assert.match(none.content[0].text, /No active time budget\./)
+})
+
+test('API parser accepts JSON variations and rejects unusable answers', () => {
+  assert.deepEqual(parseApiEstimate('{"seconds": 420, "confidence": "high", "reason": "Plugin work."}'), {
+    seconds: 420, confidence: 'high', reason: 'Plugin work.',
+  })
+  assert.equal(parseApiEstimate('```json\n{"seconds": 75.2, "confidence": "unexpected", "reason": "a\\nb"}\n```').seconds, 75)
+  assert.equal(parseApiEstimate('```json\n{"seconds": 75.2, "confidence": "unexpected", "reason": "a\\nb"}\n```').confidence, 'medium')
+  assert.equal(parseApiEstimate('```json\n{"seconds": 75.2, "confidence": "unexpected", "reason": "a\\nb"}\n```').reason, 'a b')
+  assert.equal(parseApiEstimate('Here you go: {"seconds": 90, "confidence": "low", "reason": "x"}').seconds, 90)
+  assert.equal(parseApiEstimate('"seconds": 33').seconds, 33)
+  assert.equal(parseApiEstimate('45').seconds, 45)
+  assert.throws(() => parseApiEstimate(''), /empty/)
+  assert.throws(() => parseApiEstimate('{"seconds": -1}'), /no positive seconds/)
+  assert.throws(() => parseApiEstimate('not json'), /no positive seconds/)
+})
+
+test('API prompt is bounded and omits tool details', () => {
+  const prompt = buildApiPrompt({
+    taskText: 'x'.repeat(8000),
+    history: [{ role: 'user', text: 'u'.repeat(1000) }, { role: 'assistant', text: 'a' }],
+    heuristicSeconds: 300,
+    limits: LIMITS,
+    attachments: { images: 1, files: 2 },
+  })
+  assert.match(prompt.system, /Return exactly one JSON object/)
+  assert.ok(prompt.user.length < 9000)
+  assert.match(prompt.user, /Attachments: 1 image\(s\), 2 file\(s\)/)
+  assert.match(prompt.user, /Local heuristic: 300s/)
+})
+
+function fakeLlm(chunks, failure) {
+  const calls = []
+  return {
+    calls,
+    async *stream(options) {
+      calls.push(options)
+      if (failure) throw failure
+      for (const chunk of chunks) yield chunk
+    },
+  }
+}
+
+test('API estimator streams text, passes route/limits, and clamps the answer', async () => {
+  const llm = fakeLlm([
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: '{"seconds": 99999,' },
+    { type: 'text-delta', index: 0, text: ' "confidence": "high", "reason": "large"}' },
+    { type: 'block-end', index: 0, block: { type: 'text', text: 'ignored duplicate' } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ])
+  const result = await estimateWithApi({
+    llm,
+    provider: 'test-provider',
+    model: 'test-model',
+    heuristic: { seconds: 300 },
+    limits: LIMITS,
+    timeoutMs: 1000,
+    maxTokens: 200,
+    signal: new AbortController().signal,
+    taskText: 'Develop a plugin',
+    history: [],
+    attachments: { images: 0, files: 0 },
+  })
+  assert.deepEqual(result, { seconds: 900, confidence: 'high', reason: 'large' })
+  assert.equal(llm.calls.length, 1)
+  assert.equal(llm.calls[0].provider, 'test-provider')
+  assert.equal(llm.calls[0].model, 'test-model')
+  assert.equal(llm.calls[0].maxTokens, 200)
+  assert.equal(llm.calls[0].purpose, 'token-sense-estimate')
+  assert.equal('temperature' in llm.calls[0], false)
+})
+
+test('API estimator uses block text when a provider emits no text-delta', async () => {
+  const llm = fakeLlm([
+    { type: 'block-end', index: 0, block: { type: 'text', text: '{"seconds": 65, "confidence": "low", "reason": "small"}' } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ])
+  const result = await estimateWithApi({
+    llm, provider: 'p', model: 'm', heuristic: { seconds: 30 }, limits: LIMITS,
+    timeoutMs: 1000, maxTokens: 200, taskText: 'x', history: [], attachments: { images: 0, files: 0 },
+  })
+  assert.equal(result.seconds, 65)
+})
+
+test('API estimator surfaces error finishes, thrown errors, missing routes, and timeouts', async () => {
+  const base = {
+    provider: 'p', model: 'm', heuristic: { seconds: 30 }, limits: LIMITS,
+    maxTokens: 100, taskText: 'x', history: [], attachments: { images: 0, files: 0 },
+  }
+  await assert.rejects(
+    estimateWithApi({ ...base, llm: fakeLlm([{ type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH', message: 'bad key' } } }]), timeoutMs: 1000 }),
+    error => error instanceof ApiEstimateError && /AUTH/.test(error.message),
+  )
+  await assert.rejects(
+    estimateWithApi({ ...base, llm: fakeLlm([], new Error('socket closed')), timeoutMs: 1000 }),
+    /socket closed/,
+  )
+  await assert.rejects(
+    estimateWithApi({ ...base, llm: undefined, timeoutMs: 1000 }),
+    /llm service unavailable/,
+  )
+  await assert.rejects(
+    estimateWithApi({ ...base, llm: fakeLlm([{ type: 'finish', reason: { kind: 'stop' } }]), provider: '', timeoutMs: 1000 }),
+    /no provider\/model route/,
+  )
+  const slow = {
+    async *stream(options) {
+      await new Promise(resolve => setTimeout(resolve, 60))
+      yield { type: 'text-delta', text: '{"seconds": 60}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  await assert.rejects(
+    estimateWithApi({ ...base, llm: slow, timeoutMs: 10 }),
+    /timed out after 10ms/,
+  )
+})
+
+test('engine: new task, 5-second cadence, urgency, and stop at the deadline', async () => {
+  const start = 1_000_000
+  const { engine, setNow, getNow } = engineWith({ reminderIntervalSeconds: 5 }, { now: start })
+  const a = agent()
+  const initial = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
+  assert(initial)
+  assert.match(initial.content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.equal(engine.states.get('s1').startedAt, start)
+
+  setNow(start + 4_999)
+  assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
+  setNow(start + 5_000)
+  const first = await engine.processStep(payload(a, [], { step: 3 }), enter())
+  assert.match(first.content[0].text, /只剩 5s，马上收尾。/)
+  assert.equal(engine.states.get('s1').reminderCount, 1)
+
+  setNow(start + 6_000)
+  assert.equal(await engine.processStep(payload(a, [], { step: 4 }), enter()), undefined)
+
+  // Once the deadline is reached no overdue notice is injected.
+  setNow(start + 22_000)
+  assert.equal(await engine.processStep(payload(a, [], { step: 6 }), enter()), undefined)
+  assert.equal(engine.states.get('s1').reminderCount, 1)
+
+  setNow(start + 10_000 + 60_001)
+  assert.equal(await engine.processStep(payload(a, [], { step: 7 }), enter()), undefined)
+  assert.equal(engine.states.get('s1').reminderCount, 1)
+  assert.equal(getNow(), start + 70_001)
+})
+
+test('engine: overdue reports are never queued for the main model', async () => {
+  const start = 500_000
+  const { engine, setNow } = engineWith({ reminderIntervalSeconds: 5 }, { now: start })
+  const a = agent()
+  await engine.processStep(payload(a, [human('解释一下什么是 Promise')]), enter())
+  setNow(start + 46_000)
+  assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
+})
+
+test('engine: a new human message resets budget and language; other claimed messages do not', async () => {
+  const start = 2_000_000
+  const { engine, setNow } = engineWith({ reminderIntervalSeconds: 5 }, { now: start })
+  const a = agent()
+  await engine.processStep(payload(a, [human('帮我修复 src/app.ts 的登录崩溃，并补上回归测试')], { turn: 1 }), enter())
+  const oldState = engine.states.get('s1')
+  setNow(start + 12_000)
+  const synthetic = {
+    id: 'goal-1', role: 'user', source: { kind: 'goal-round-driver' },
+    content: [{ type: 'text', text: 'Continue the goal.' }],
+  }
+  const reminder = await engine.processStep(payload(a, [synthetic], { turn: 2 }), enter())
+  assert.match(reminder.content[0].text, /\[token-sense\] 还剩 38s。/)
+  assert.equal(engine.states.get('s1'), oldState)
+
+  const next = await engine.processStep(payload(a, [human('Please fix the bug in src/app.ts and run tests')], { turn: 3 }), enter())
+  assert.match(next.content[0].text, /^<system-reminder>\n\[token-sense\] Finish this task in /)
+  assert.notEqual(engine.states.get('s1'), oldState)
+  assert.equal(engine.states.get('s1').language, 'en')
+  assert.match(engine.states.get('s1').method, /heuristic/)
+})
+
+test('engine: API latency is part of elapsed time and is not double-counted on the first step', async () => {
+  const start = 3_000_000
+  let now = start
+  const { engine, setNow } = engineWith({ reminderIntervalSeconds: 5 }, {
+    now: () => now,
+    async estimateTask({ heuristic }) {
+      now += 7_000
+      return { seconds: 30, confidence: 'medium', method: 'api', fallback: false }
+    },
+  })
+  const a = agent()
+  const initial = await engine.processStep(payload(a, [human('Please fix the bug')]), enter())
+  assert.match(initial.content[0].text, /\[token-sense\] Finish this task in 30s\./)
+  assert.doesNotMatch(initial.content[0].text, /estimated|used|left at injection|deadline/)
+  assert.equal(engine.states.get('s1').startedAt, start)
+  assert.equal(engine.states.get('s1').deadlineAt, start + 30_000)
+  assert.equal(engine.states.get('s1').lastBucket, 1)
+  setNow(start + 10_000)
+  const reminder = await engine.processStep(payload(a, [], { step: 2 }), enter())
+  assert.match(reminder.content[0].text, /\[token-sense\] 20s left\./)
+})
+
+test('engine: user can set, extend, shorten, create, and clear a budget without re-estimating', async () => {
+  const start = 4_000_000
+  let estimates = 0
+  const { engine, setNow } = engineWith({ reminderIntervalSeconds: 5 }, {
+    now: start,
+    async estimateTask({ heuristic }) {
+      estimates++
+      return { ...heuristic, method: 'heuristic' }
+    },
+  })
+  const a = agent()
+  const initial = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
+  assert.match(initial.content[0].text, /\[token-sense\] 10s 内做完。/)
+  const original = engine.states.get('s1')
+
+  setNow(start + 10_000)
+  const adjusted = await engine.processStep(payload(a, [human('时间调整：2分钟')], { turn: 2 }), enter())
+  assert.match(adjusted.content[0].text, /时间预算调整为 2m 00s。/)
+  assert.equal(estimates, 1)
+  assert.equal(engine.states.get('s1'), original)
+  assert.equal(original.budgetMs, 120_000)
+  assert.equal(original.deadlineAt, start + 120_000)
+  assert.equal(original.lastBucket, Math.floor(10_000 / 5_000))
+  assert.equal(original.method, 'heuristic')
+
+  setNow(start + 20_000)
+  const extended = await engine.processStep(payload(a, [human('延长：1分钟')], { turn: 3 }), enter())
+  assert.match(extended.content[0].text, /时间预算延长为 3m 00s。/)
+  assert.equal(original.budgetMs, 180_000)
+  assert.equal(original.deadlineAt, start + 180_000)
+
+  setNow(start + 30_000)
+  const shortened = await engine.processStep(payload(a, [human('缩短：1分钟')], { turn: 4 }), enter())
+  assert.match(shortened.content[0].text, /时间预算缩短为 2m 00s。/)
+  assert.equal(original.budgetMs, 120_000)
+  assert.equal(original.deadlineAt, start + 120_000)
+  assert.equal(estimates, 1)
+
+  setNow(start + 130_000)
+  assert.equal(await engine.processStep(payload(a, [], { step: 5 }), enter()), undefined)
+
+  setNow(start + 140_000)
+  const cleared = await engine.processStep(payload(a, [human('取消时间限制')], { turn: 5 }), enter())
+  assert.match(cleared.content[0].text, /时间预算已取消。/)
+  assert.equal(engine.states.has('s1'), false)
+
+  setNow(start + 150_000)
+  const noActive = await engine.processStep(payload(a, [human('extend: 1m')], { turn: 6 }), enter())
+  assert.match(noActive.content[0].text, /No active time budget\./)
+  assert.equal(engine.states.has('s1'), false)
+
+  const manual = await engine.processStep(payload(a, [human('时间调整：30秒')], { turn: 7 }), enter())
+  assert.match(manual.content[0].text, /时间预算调整为 30s。/)
+  assert.equal(engine.states.get('s1').method, 'manual')
+  assert.equal(engine.states.get('s1').startedAt, start + 150_000)
+  assert.equal(engine.states.get('s1').deadlineAt, start + 180_000)
+  assert.equal(estimates, 1)
+
+  setNow(start + 160_000)
+  const english = await engine.processStep(payload(a, [human('time budget: 1m')], { turn: 8 }), enter())
+  assert.match(english.content[0].text, /Time budget set to 1m 00s\./)
+  assert.doesNotMatch(english.content[0].text, /used|left/)
+  assert.equal(engine.states.get('s1').language, 'en')
+})
+
+test('engine: Web budget controls update status and queue confirmations for the next step', async () => {
+  const start = 2_000_000
+  const { engine, setNow } = engineWith({}, { now: start })
+  const a = agent('ui')
+  await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
+  setNow(start + 5_000)
+  const status = engine.applyUiCommand('ui', { action: 'status' }, start + 5_000, 'zh')
+  assert.equal(status.kind, 'success')
+  assert.match(status.text, /剩余 5s \/ 时间预算 10s（已用 5s）。/)
+  assert.equal(engine.takePending(payload(a, [], { step: 2 })).length, 0)
+
+  const extended = engine.applyUiCommand('ui', { action: 'extend', seconds: 60 }, start + 5_000, 'zh')
+  assert.equal(extended.kind, 'success')
+  assert.match(extended.text, /剩余 1m 05s \/ 时间预算 1m 10s（已用 5s）。/)
+  assert.equal(engine.states.get('ui').deadlineAt, start + 70_000)
+  const pending = engine.takePending(payload(a, [], { step: 2 }))
+  assert.equal(pending.length, 1)
+  assert.match(pending[0].content[0].text, /时间预算延长为 1m 10s。/)
+  assert.equal(engine.takePending(payload(a, [], { step: 3 })).length, 0)
+
+  // A new human task replaces a queued confirmation from the previous task.
+  engine.applyUiCommand('ui', { action: 'shorten', seconds: 30 }, start + 5_000, 'zh')
+  setNow(start + 6_000)
+  await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')], { turn: 2 }), enter())
+  assert.equal(engine.takePending(payload(a, [], { step: 3 })).length, 0)
+
+  // Without an active budget: status and clear are harmless, extend/shorten
+  // fail, and set creates a manual budget.
+  const idle = engineWith({}, { now: start })
+  const idleAgent = agent('idle')
+  assert.equal(idle.engine.applyUiCommand('idle', { action: 'status' }, start, 'en').text, 'No active time budget.')
+  assert.equal(idle.engine.applyUiCommand('idle', { action: 'clear' }, start, 'en').kind, 'success')
+  assert.equal(idle.engine.applyUiCommand('idle', { action: 'extend', seconds: 60 }, start, 'en').kind, 'error')
+  assert.equal(idle.engine.takePending(payload(idleAgent, [], { step: 2 })).length, 0)
+  const created = idle.engine.applyUiCommand('idle', { action: 'set', seconds: 300 }, start, 'zh')
+  assert.equal(created.kind, 'success')
+  assert.match(created.text, /时间预算 5m 00s/)
+  assert.equal(idle.engine.takePending(payload(idleAgent, [], { step: 2 })).length, 1)
+  const cleared = idle.engine.applyUiCommand('idle', { action: 'clear' }, start + 1_000, 'zh')
+  assert.equal(cleared.kind, 'success')
+  assert.match(cleared.text, /当前没有进行中的时间预算。/)
+  assert.equal(idle.engine.states.has('idle'), false)
+  assert.equal(idle.engine.takePending(payload(idleAgent, [], { step: 3 })).length, 1)
+})
+
+test('engine: estimation failure falls back to heuristics instead of blocking the step', async () => {
+  let warnings = 0
+  const { engine } = engineWith({}, {
+    async estimateTask() { throw new Error('boom') },
+    warn() { warnings++ },
+  })
+  const a = agent()
+  const initial = await engine.processStep(payload(a, [human('解释一下 Promise')]), enter())
+  assert.match(initial.content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.doesNotMatch(initial.content[0].text, /估算失败|heuristics|fallback/)
+  assert.equal(engine.states.get('s1').fallback, true)
+  assert.equal(warnings, 1)
+})
+
+test('engine: greetings and empty messages clear state without calling the estimator', async () => {
+  let calls = 0
+  const { engine, setNow } = engineWith({}, {
+    async estimateTask({ heuristic }) {
+      calls++
+      return { ...heuristic, method: 'heuristic' }
+    },
+  })
+  const a = agent()
+  assert(await engine.processStep(payload(a, [human('Explain Promise briefly')]), enter()))
+  assert.equal(calls, 1)
+  assert.equal(engine.states.has('s1'), true)
+
+  setNow(1_006_000)
+  assert.equal(await engine.processStep(payload(a, [human('谢谢')], { turn: 2 }), enter()), undefined)
+  assert.equal(engine.states.has('s1'), false)
+  assert.equal(calls, 1)
+  setNow(1_012_000)
+  assert.equal(await engine.processStep(payload(a, [], { turn: 2, step: 2 }), enter()), undefined)
+
+  const b = agent('b')
+  assert.equal(await engine.processStep(payload(b, [human('')]), enter()), undefined)
+  assert.equal(engine.states.has('b'), false)
+  assert.equal(calls, 1)
+})
+
+test('engine: ignores rejected/aborted steps and subagents unless enabled', async () => {
+  let calls = 0
+  const { engine } = engineWith({ includeSubagents: false }, {
+    async estimateTask({ heuristic }) {
+      calls++
+      return { ...heuristic, method: 'heuristic' }
+    },
+  })
+  const a = agent()
+  assert.equal(await engine.processStep(payload(a, [human('解释一下 Promise')]), { kind: 'reject' }), undefined)
+  const aborted = new AbortController()
+  aborted.abort()
+  assert.equal(await engine.processStep(payload(a, [human('解释一下 Promise')], { signal: aborted.signal }), enter()), undefined)
+  assert.equal(calls, 0)
+
+  const child = agent('child', 'subagent')
+  assert.equal(await engine.processStep(payload(child, [human('解释一下 Promise')]), enter()), undefined)
+  assert.equal(isSubagent(child), true)
+  assert.equal(engine.states.has('child'), false)
+  assert.equal(calls, 0)
+
+  const enabled = engineWith({ includeSubagents: true }, { estimateTask: async ({ heuristic }) => ({ ...heuristic, method: 'heuristic' }) })
+  assert(await enabled.engine.processStep(payload(child, [human('解释一下 Promise')]), enter()))
+  assert.equal(enabled.engine.states.has('child'), true)
+  enabled.engine.forget(child)
+  assert.equal(enabled.engine.states.has('child'), false)
+})
+
+test('engine: deep tool results are not counted as human input; attachments are counted', () => {
+  assert.equal(isHumanMessage({ role: 'tool', source: { kind: 'tool' } }), false)
+  assert.equal(isHumanMessage({ role: 'user', source: { kind: 'goal-round-driver' } }), false)
+  assert.equal(isHumanMessage(human('x')), true)
+  assert.deepEqual(attachmentCounts([
+    { content: [{ type: 'text', text: 'x' }, { type: 'image', attachment: {} }] },
+    { content: [{ type: 'file', attachment: {} }, { type: 'image', attachment: {} }] },
+  ]), { images: 2, files: 1 })
+})
+
+test('engine: forget and clear release state without touching other sessions', async () => {
+  const { engine } = engineWith({ includeSubagents: true })
+  const a = agent('a')
+  const b = agent('b')
+  await engine.processStep(payload(a, [human('解释一下 Promise')]), enter())
+  await engine.processStep(payload(b, [human('解释一下 Promise')]), enter())
+  assert.equal(engine.states.size, 2)
+  engine.forget(a)
+  assert.equal(engine.states.has('a'), false)
+  assert.equal(engine.states.has('b'), true)
+  engine.clear()
+  assert.equal(engine.states.size, 0)
+})
+
+test('engine: unloading during an in-flight estimate prevents a late reminder', async () => {
+  let resolveEstimate
+  const pending = new Promise(resolve => { resolveEstimate = resolve })
+  const { engine } = engineWith({}, {
+    async estimateTask() {
+      return pending
+    },
+  })
+  const a = agent()
+  const result = engine.processStep(payload(a, [human('解释一下 Promise')]), enter())
+  engine.clear()
+  resolveEstimate({ seconds: 45, method: 'heuristic', confidence: 'high', fallback: false })
+  assert.equal(await result, undefined)
+  assert.equal(engine.states.size, 0)
+  assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
+})
+
+test('plugin apply: injects an API-estimated notice, preserves decision fields, and cleans up', async () => {
+  const handlers = new Map()
+  const cleanups = []
+  const llmCalls = []
+  let applied = true
+  const ctx = {
+    on(event, handler) {
+      handlers.set(event, handler)
+      return () => handlers.delete(event)
+    },
+    effect(factory) {
+      const dispose = factory()
+      cleanups.push(dispose)
+      return () => {}
+    },
+    get(name) {
+      if (name !== 'llm') return undefined
+      return {
+        async *stream(options) {
+          llmCalls.push(options)
+          yield { type: 'text-delta', text: '{"seconds": 75, "confidence": "high", "reason": "API estimate."}' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+    logger: { warn() {} },
+  }
+  apply(ctx, { estimator: 'api', apiTimeoutMs: 5000, reminderIntervalSeconds: 5 })
+  const preStep = handlers.get('agent/pre-step')
+  assert.equal(typeof preStep, 'function')
+  const a = agent('plugin-test')
+  const claimed = human('帮我修复 src/app.ts 的登录崩溃，并补上回归测试')
+  const downstream = [claimed]
+  const result = await preStep(payload(a, [claimed]), async () => enter(downstream))
+  assert.equal(result.kind, 'enter')
+  assert.equal(result.startsRequestSeries, true)
+  assert.equal(result.messages.length, 2)
+  assert.equal(result.messages[0], claimed)
+  assert.equal(result.messages[1].source.kind, 'token-sense')
+  assert.match(result.messages[1].content[0].text, /\[token-sense\] 50s 内做完。/)
+  assert.doesNotMatch(result.messages[1].content[0].text, /模型 API|估算|截止|已用/)
+  assert.equal(llmCalls.length, 1)
+  assert.equal(llmCalls[0].provider, 'test-provider')
+  assert.equal(llmCalls[0].model, 'test-model')
+  assert.equal(llmCalls[0].purpose, 'token-sense-estimate')
+  assert.equal(llmCalls[0].messages[0].role, 'user')
+  assert.equal(typeof llmCalls[0].system, 'string')
+  assert(applied)
+
+  const disposed = handlers.get('agent/disposed')
+  assert.equal(typeof disposed, 'function')
+  disposed({ agent: a })
+  for (const cleanup of cleanups) cleanup()
+  applied = false
+  assert.equal(applied, false)
+})
+
+test('plugin apply: missing LLM service falls back to heuristics and logs a warning', async () => {
+  let registered
+  let warnings = 0
+  const ctx = {
+    on(event, handler) {
+      if (event === 'agent/pre-step') registered = handler
+      return () => {}
+    },
+    effect(factory) { factory(); return () => {} },
+    get() { return undefined },
+    logger: { warn() { warnings++ } },
+  }
+  apply(ctx, { estimator: 'api', language: 'en' })
+  const a = agent('fallback-test')
+  const claimed = human('Please fix the login crash in src/app.ts and add regression tests')
+  const result = await registered(payload(a, [claimed]), async () => enter())
+  assert.equal(result.messages.length, 1)
+  assert.match(result.messages[0].content[0].text, /^<system-reminder>\n\[token-sense\] Finish this task in /)
+  assert.doesNotMatch(result.messages[0].content[0].text, /estimator|heuristics|fallback/)
+  assert.equal(warnings, 1)
+})
+
+test('plugin apply: the default heuristic mode makes no model call', async () => {
+  let preStep
+  const llmCalls = []
+  const ctx = {
+    on(event, handler) {
+      if (event === 'agent/pre-step') preStep = handler
+      return () => {}
+    },
+    effect(factory) { factory(); return () => {} },
+    get(name) {
+      if (name !== 'llm') return undefined
+      return {
+        async *stream(options) {
+          llmCalls.push(options)
+          yield { type: 'text-delta', text: '{"seconds": 999}' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+    logger: { warn() {} },
+  }
+  apply(ctx, { language: 'zh' })
+  const a = agent('default-heuristic')
+  const claimed = human('解释一下 JavaScript 的 Promise 是什么')
+  const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
+  assert.equal(result.messages.length, 2)
+  assert.match(result.messages[1].content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.equal(llmCalls.length, 0)
+})
+
+test('plugin apply: API mode still gives quick answers and poems the local 10s box without calling the model', async () => {
+  let preStep
+  const llmCalls = []
+  const ctx = {
+    on(event, handler) {
+      if (event === 'agent/pre-step') preStep = handler
+      return () => {}
+    },
+    effect(factory) { factory(); return () => {} },
+    get(name) {
+      if (name !== 'llm') return undefined
+      return {
+        async *stream(options) {
+          llmCalls.push(options)
+          yield { type: 'text-delta', text: '{"seconds": 300}' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+    logger: { warn() {} },
+  }
+  apply(ctx, { estimator: 'api', language: 'zh' })
+  const a = agent('quick-answer')
+  const claimed = human('解释一下 JavaScript 的 Promise 是什么')
+  const explained = await preStep(
+    payload(a, [claimed]),
+    async () => enter([claimed]),
+  )
+  assert.match(explained.messages[1].content[0].text, /\[token-sense\] 10s 内做完。/)
+
+  const claimedPoem = human('写一首关于程序员的诗')
+  const poem = await preStep(
+    payload(a, [claimedPoem], { turn: 2 }),
+    async () => enter([claimedPoem]),
+  )
+  assert.match(poem.messages[1].content[0].text, /\[token-sense\] 10s 内做完。/)
+  assert.equal(llmCalls.length, 0)
+})
+
+test('plugin apply: API mode uses the picker route and caps overestimation above the local heuristic', async () => {
+  let bound
+  const llmCalls = []
+  class FakeAuxiliaryModel {
+    static bindSlot(context, descriptor) {
+      bound = descriptor
+      return {
+        async resolve() {
+          return {
+            route: { provider: 'slot-provider', model: 'slot-model' },
+            configure: controls => ({ ...controls, reasoningEffort: 'low' }),
+          }
+        },
+      }
+    }
+  }
+  const service = Object.create(FakeAuxiliaryModel.prototype)
+  const handlers = new Map()
+  const ctx = {
+    on(event, handler) { handlers.set(event, handler); return () => handlers.delete(event) },
+    effect(factory) { factory(); return () => {} },
+    get(name) {
+      if (name === 'auxiliaryModel') return service
+      if (name !== 'llm') return undefined
+      return {
+        async *stream(options) {
+          llmCalls.push(options)
+          yield { type: 'text-delta', text: '{"seconds": 900, "confidence": "high", "reason": "Slot estimate."}' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      }
+    },
+    logger: { warn() {} },
+  }
+  apply(ctx, { estimator: 'api', language: 'en', apiTimeoutMs: 1000 })
+  assert.equal(bound.id, 'token-sense-estimate')
+  assert.equal(bound.defaultModel, 'primary')
+  assert.equal(bound.defaultEffort, 'lowest')
+  assert.equal(bound.notice, 'history')
+  assert.equal(bound.label.en, 'Token Sense estimation')
+  assert.equal(bound.label.zh, 'Token Sense 时间估算')
+
+  const a = agent('slot-route')
+  const claimed = human('Please fix the login crash in src/app.ts and add regression tests')
+  const preStep = handlers.get('agent/pre-step')
+  const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
+  assert.equal(result.messages.length, 2)
+  // Local heuristic is 50s; the API answer (900s) is capped at the local ceiling.
+  assert.match(result.messages[1].content[0].text, /\[token-sense\] Finish this task in 50s\./)
+  assert.doesNotMatch(result.messages[1].content[0].text, /estimated|3m 10s/)
+  assert.equal(llmCalls.length, 1)
+  assert.equal(llmCalls[0].provider, 'slot-provider')
+  assert.equal(llmCalls[0].model, 'slot-model')
+  assert.equal(llmCalls[0].purpose, 'token-sense-estimate')
+})
+
+test('plugin apply: registers the time-budget command and delivers its confirmation on the next step', async () => {
+  let registered
+  const handlers = new Map()
+  const cleanups = []
+  const commands = {
+    register(definition) {
+      registered = definition
+      return () => {
+        if (registered === definition) registered = undefined
+      }
+    },
+  }
+  const ctx = {
+    on(event, handler) {
+      handlers.set(event, handler)
+      return () => handlers.delete(event)
+    },
+    effect(factory) {
+      const dispose = factory()
+      if (typeof dispose === 'function') cleanups.push(dispose)
+      return () => {}
+    },
+    get(name) {
+      return name === 'commands' ? commands : undefined
+    },
+    logger: { warn() {} },
+  }
+  apply(ctx, { estimator: 'heuristic', language: 'auto' })
+  assert.equal(registered?.name, 'time-budget')
+  assert.equal(registered.recordInput, false)
+  assert.match(registered.input.hint, /extend 2m/)
+
+  const a = agent('ui-plugin')
+  const preStep = handlers.get('agent/pre-step')
+  const claimed = human('解释一下 JavaScript 的 Promise 是什么')
+  await preStep(payload(a, [claimed]), async () => enter([claimed]))
+
+  const status = registered.handler({ agent: { id: a.id }, rawInput: 'status --lang zh' })
+  assert.equal(status.kind, 'success')
+  assert.match(status.text, /时间预算 10s/)
+  const extended = registered.handler({ agent: { id: a.id }, rawInput: 'extend 1m --lang zh' })
+  assert.equal(extended.kind, 'success')
+  assert.match(extended.text, /时间预算 1m 10s/)
+
+  const step = await preStep(payload(a, [], { step: 2 }), async () => enter())
+  const confirmations = step.messages.filter(message =>
+    /时间预算延长为 1m 10s。/.test(message.content?.[0]?.text ?? ''))
+  assert.equal(confirmations.length, 1)
+
+  const invalid = registered.handler({ agent: { id: a.id }, rawInput: 'extend nope --lang en' })
+  assert.equal(invalid.kind, 'error')
+  assert.match(invalid.text, /^Invalid duration\./)
+  const malformed = registered.handler({ agent: { id: a.id }, rawInput: 'clear extra --lang en' })
+  assert.equal(malformed.kind, 'error')
+  assert.match(malformed.text, /^Usage: /)
+  for (const dispose of cleanups) dispose()
+  assert.equal(registered, undefined)
+})
+
+test('bundle: declares the client entry and registers the Web budget control', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(pkg.exports['./client'], './client.js')
+  assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
+  assert.equal(pkg.dsh.client.platform, 'web')
+  assert.equal(pkg.dsh.client.immediately, true)
+  assert(pkg.files.includes('client.js'))
+  assert(pkg.files.includes('src'))
+
+  const client = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.match(client, /__ModuleLoader__\.load/)
+  assert.match(client, /id: 'dsh-token-sense'/)
+  assert.match(client, /conversation\.composer\.dock/)
+  assert.match(client, /ctx\.slots\.inject/)
+  assert.match(client, /ctx\.remote\.commands\.execute/)
+  assert.match(client, /--dsw-alias-/)
+  assert.doesNotMatch(client, /dsh-client-ui-primitives/)
+})

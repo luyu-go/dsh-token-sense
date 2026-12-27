@@ -1,0 +1,5 @@
+# E2E overlay that invokes the Host budget command on the second model step.
+# The profile must already contain token-sense-e2e-ui-command as a local dependency.
+- insert:
+    - id: token-sense-e2e-ui-command
+      name: 'token-sense-e2e-ui-command'

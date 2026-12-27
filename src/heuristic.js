@@ -1,0 +1,232 @@
+/** Token-free, deterministic task-duration heuristics. */
+
+const FILE_RE = /(?:@?[\w.-]+[\\/])*[\w@.-]+\.(?:tsx?|jsx?|mjs|cjs|py|go|rs|java|kt|swift|rb|php|cs|cpp|cc|c|h|hpp|css|scss|sass|less|html|vue|svelte|json|ya?ml|toml|md|mdx|sql|sh|ps1|svg|xml|txt)\b/gi
+const LIST_LINE_RE = /^\s*(?:\d+[.)、]|[-*•])\s+\S/gm
+const SEQUENCE_RE = /(?:第一|第二|第三|第四|第五|首先|其次)[、，,:：\s]/g
+
+const CATEGORIES = [
+  {
+    name: 'refactor',
+    base: 90,
+    pattern: /重构|重写|迁移|升级|替换|改造|移植|\brefactor|\brewrite|\bmigrat(?:e|ion)|\bupgrad(?:e|ing)|\bport(?:ing)?\b/i,
+  },
+  {
+    name: 'build',
+    base: 60,
+    pattern: /开发|实现|编写|搭建|创建|新增|添加|做一个|写一个|写个|做个|集成|接入|\bbuild\b|\bimplement|\bdevelop|\bcreate\b|\bwrite (?:a |an |the )?(?:[\w-]+ ){0,4}(?:plugin|script|tool|page|feature|app|module|component)|\badd (?:a |an )?feature\b|\bintegrat(?:e|ion)/i,
+  },
+  {
+    name: 'research',
+    base: 45,
+    pattern: /调研|研究|评估|分析|比较|调查|探索|选型|\bresearch|\binvestigat|\banaly[sz]e|\bevaluat|\bcompare|\bexplore/i,
+  },
+  {
+    name: 'optimize',
+    base: 45,
+    pattern: /优化|提速|性能|节省|精简|\bimprove|\boptimi[sz]e|\bperformance\b|\bspeed up\b|\breduce .*tokens?/i,
+  },
+  {
+    name: 'ops',
+    base: 25,
+    pattern: /部署|发布|上线|运维|安装|配置环境|构建|打包|\bdeploy|\brelease\b|\bpublish|\bconfigure|\binstall|\bbuild\b|\bpackage\b/i,
+  },
+  {
+    name: 'review',
+    base: 25,
+    pattern: /审查|评审|代码审查|\bcode review\b|\breview\b|\baudit\b|安全检查|安全审计/i,
+  },
+  {
+    name: 'fix',
+    base: 40,
+    pattern: /修复|排查|调试|解决.*(?:bug|报错|错误|异常|失败|崩溃)|\bbug\b|\bfix\b|\bdebug\b|\btroubleshoot|\btraceback\b|报错|异常|崩溃/i,
+  },
+  {
+    name: 'test',
+    base: 20,
+    pattern: /测试|验证|回归|覆盖率|\btest(?:s|ing)?\b|\bverify|\bregression\b|\bcoverage\b/i,
+  },
+  {
+    name: 'docs',
+    base: 15,
+    pattern: /文档|\breadme\b|教程|指南|\bdocumentation\b|\bdocs\b|\btutorial\b|\bguide\b/i,
+  },
+]
+
+const EXPLAIN_ONLY = /解释|说明|什么是|是什么意思|有什么区别|区别是什么|总结一下|翻译|润色|改写|为什么|怎么理解|\bexplain\b|\bwhat (?:is|does|are)\b|\bdifference between\b|\btranslate\b|\bsummari[sz]e\b|\bproofread\b|\brewrite\b/i
+const QUICK_ANSWER = /解释|说明|介绍|讲讲|说说|聊聊|什么是|是什么意思|有什么区别|区别是什么|总结一下|翻译|润色|改写|为什么|怎么理解|含义|出处|赏析|欣赏|朗诵|背诵|默写|诗词|诗歌|对联|谜语|笑话|文案|祝福语|绕口令|请问|\bexplain\b|\bwhat (?:is|does|are)\b|\bdifference between\b|\btranslate\b|\bsummari[sz]e\b|\bproofread\b|\brewrite\b|\bmeaning\b|(?:^|[，。\s])(?:什么|为什么|为何|怎么|如何|哪个|哪些|哪一|哪种|多少|几|谁|哪里|哪儿|何时|什么时候|是否|能否|可不可以|有没有)(?:[^，。！？\n]{0,30})[?？]?|[?？]\s*$/i
+const CREATIVE_ACTION = /^(?:(?:请|帮我|麻烦|给我|请你)\s*)?(?:写|作|来|创作|生成|编)[^。.!！?？\n]{0,24}(?:诗|诗词|诗篇|对联|文案|祝福语|绕口令|谜语|笑话|故事|作文)(?:[吧呀啊哈]?[。.!！?？]*$|[，,]\s*(?:关于|主题|要求|字数|风格)[^。！？\n]{0,40}$)/i
+const TECHNICAL_SCOPE = /代码|程序|脚本|项目|文件|接口|数据库|报错|异常|函数|变量|算法|架构|模块|插件|\bbug\b|\berror\b|\bcode\b|\bscript\b|\bprogram\b|\bproject\b|\bfile\b|\bapi\b|\bfunction\b|\bclass\b|\bcomponent\b|\bplugin\b|服务器|\bserver\b|前端|\bfrontend\b|后端|\bbackend\b/i
+const GREETING = /^(?:(?:hi|hello|hey|ok|thanks?|thank you)\b|(?:你好|您好|嗨|在吗|哈喽|嗨喽|谢谢|好的))[!！。.?\s]*$/iu
+const SMALL_TASK = /错别字|拼写|\btypo\b|重命名|\brename\b|格式化|\bformat(?:ting)?\b|缩进|加注释|一行|one[- ]line|小改|small change|quick fix|simple fix|轻微|只要改|仅改|改个名字/i
+const SIMPLE_ADD = /添加|新增|增加|加上|加个|加一个|配置(?:一?下|个)?|设置(?:一?下|个)?|\badd\b|\binsert\b|\bconfigure\b|\bset up\b|\bcreate\b/i
+const COMPLEX_ADD = /数据库|\bdatabase\b|\boauth\b|登录|认证|授权|权限|\bauth(?:entication|orization)?\b|流式|\bstream(?:ing)?\b|并发|\bconcurren(?:cy|t)\b|缓存|\bcach(?:e|ing)\b|定时|\bschedu(?:le|ler)\b|持久化|\bpersist(?:ence|ent)\b|前端|\bfrontend\b|\bui\b|\breact\b|\bvue\b|后端|\bbackend\b|\bserver\b|\bcli\b|桌面|\bdesktop\b|\belectron\b|\bwebhook\b|\bmcp\b|重构|迁移|\brefactor|\bmigrat|\b(?:build|create|implement|develop|write)\b.*\bplugin\b|(?:开发|创建|实现|写).{0,8}(?:插件|plugin)/i
+const QUICK_WORDS = /简单|容易|快速|尽快|小改|只要|仅需|轻量|\bquick(?:ly)?\b|\bsimple\b|\btiny\b|\bminimal\b|just a/i
+const LARGE_SCOPE = [
+  /所有|全部|整个|整套|全量|逐个|每个文件|批量|端到端|从零|完整(?:地)?(?:实现|重构|迁移|开发)|\ball (?:files|of)\b|\bevery file\b|\bentire\b|\bacross .*files\b|\bbulk\b|end[- ]to[- ]end|\bfrom scratch\b|\bfull (?:implementation|refactor|migration|rewrite)/i,
+]
+const MULTI_STEP = [
+  /(?:^|[，,。;；\s])(?:然后|接着|之后|再(?:去|做|把|运行|执行))/i,
+  /并且|同时|还要|另外|此外|以及/,
+  /分别|逐一|逐个/,
+  /\bthen\b|\bafter that\b|\bnext\b|\bfinally\b/i,
+  /\balso\b|\bas well as\b|\bin addition\b/i,
+]
+const INTEGRATIONS = [
+  /插件|\bplugin\b/i,
+  /\bapi\b|集成|接入|\bwebhook\b|\bmcp\b/i,
+  /数据库|\bdatabase\b|\boauth\b|认证|授权|权限|登录|\bauth(?:entication|orization)?\b/i,
+  /流式|\bstream(?:ing)?\b|并发|\bconcurren(?:cy|t)\b|缓存|\bcach(?:e|ing)\b|定时|\bschedu(?:le|ler)\b|持久化|\bpersist(?:ence|ent)\b/i,
+  /前端|\bfrontend\b|\bui\b|\breact\b|\bvue\b|后端|\bbackend\b|\bserver\b|\bcli\b|桌面|\bdesktop\b|\belectron\b/i,
+]
+const THOROUGH = [
+  /详细|全面|深入|彻底|彻底|严谨|严格|\bcomprehensive\b|\bthorough\b|\bin[- ]depth\b|\bdetailed\b/i,
+  /健壮|生产级|\bproduction[- ]ready\b|\brobust\b|\bresilien(?:t|ce)\b/i,
+  /边界情况|异常处理|\bedge cases?\b|\berror handling\b/i,
+]
+const UNCERTAINTY = [
+  /调研|分析|评估|设计|选型|探索|\bresearch\b|\binvestigat|\banaly[sz]e|\bevaluat|\bdesign\b|\bexplore\b/i,
+  /不确定|可能|尽量准确|权衡|\bunclear\b|\bmaybe\b|\bperhaps\b|\btrade[- ]?offs?\b/i,
+]
+const VERIFY = /测试|验证|确保|回归|覆盖率|\btest(?:s|ing)?\b|\bverify|\bensure\b|\bregression\b|\bcoverage\b|\blint\b|\btypecheck\b/i
+
+function count(pattern, text) {
+  return [...text.matchAll(pattern)].length
+}
+
+function matchesAny(patterns, text) {
+  return patterns.filter(pattern => pattern.test(text)).length
+}
+
+function clampSeconds(seconds, limits) {
+  const clamped = Math.min(limits.maxSeconds, Math.max(limits.minSeconds, seconds))
+  return Math.min(limits.maxSeconds, Math.max(limits.minSeconds, Math.round(clamped / 5) * 5))
+}
+
+/**
+ * Count text/image/file inputs without trusting malformed caller data.
+ * @param {unknown} value reported attachment counts.
+ */
+function normalizeAttachments(value) {
+  const number = key => {
+    const n = Number(value?.[key])
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+  }
+  return { images: number('images'), files: number('files') }
+}
+
+/**
+ * Estimate how many seconds an agent task should take, without calling a model.
+ * The result is deterministic for identical input and limits and is rounded to 5 seconds.
+ * @param {{text?: string, attachments?: {images?: number, files?: number}, turn?: number}} input task description.
+ * @param {{minSeconds: number, maxSeconds: number}} limits inclusive time bounds.
+ * @returns {{seconds: number, confidence: 'low' | 'medium' | 'high', reason: string, category: string}}
+ */
+export function estimateHeuristic(input, limits) {
+  const text = String(input?.text ?? '').slice(0, 20000)
+  const length = text.trim().length
+  const attachments = normalizeAttachments(input?.attachments)
+  if (length === 0 && attachments.images === 0 && attachments.files === 0) {
+    return { seconds: clampSeconds(limits.minSeconds, limits), confidence: 'low', reason: 'Heuristic: no usable task text.', category: 'empty' }
+  }
+  if (length <= 24 && GREETING.test(text.trim())) {
+    return { seconds: clampSeconds(15, limits), confidence: 'high', reason: 'Heuristic: greeting or acknowledgement.', category: 'greeting' }
+  }
+
+  const categories = CATEGORIES.filter(category => category.pattern.test(text)).sort((a, b) => b.base - a.base)
+  const files = new Set([...text.matchAll(FILE_RE)].map(match => match[0].toLowerCase()))
+  const listItems = Math.max(count(LIST_LINE_RE, text), count(SEQUENCE_RE, text))
+  const largeScope = matchesAny(LARGE_SCOPE, text)
+  const multiStep = matchesAny(MULTI_STEP, text)
+  const quickEligible = attachments.images === 0
+    && attachments.files === 0
+    && files.size === 0
+    && listItems < 3
+    && length <= 300
+    && largeScope === 0
+    && multiStep === 0
+  const creativeRequest = quickEligible && CREATIVE_ACTION.test(text)
+  // These are scope constraints, not predictions: a pure question, explanation,
+  // or poem is answered directly in one step, so it gets the shortest time box.
+  const quickAnswer = quickEligible && (creativeRequest || (
+    categories.length === 0
+    && (EXPLAIN_ONLY.test(text) || QUICK_ANSWER.test(text))
+    && !TECHNICAL_SCOPE.test(text)
+  ))
+  let category = quickAnswer
+    ? (!creativeRequest && EXPLAIN_ONLY.test(text) ? 'explain' : 'answer')
+    : (categories[0]?.name ?? 'general')
+  let base = quickAnswer ? 10 : (categories[0]?.base ?? 15)
+  if (quickAnswer) {
+    return { seconds: clampSeconds(10, limits), confidence: 'high', reason: `Heuristic: ${category} quick-answer baseline 10s.`, category }
+  }
+  // A technical explanation is still a single response, but reading referenced
+  // code earns a small amount of headroom over a general one-line answer.
+  const technicalExplain = categories.length === 0
+    && TECHNICAL_SCOPE.test(text)
+    && (EXPLAIN_ONLY.test(text) || QUICK_ANSWER.test(text))
+  if (technicalExplain) {
+    category = 'code-explain'
+    base = 30
+  }
+  if (categories.length > 1) {
+    base += Math.min(120, Math.round(categories.slice(1).reduce((sum, item) => sum + item.base * 0.2, 0)))
+  }
+
+  const smallTask = SMALL_TASK.test(text) && files.size <= 1 && listItems < 3 && largeScope === 0
+  if (smallTask) {
+    category = 'small'
+    base = Math.min(base, 15)
+  }
+  // A short, concrete add/configuration request is usually much smaller than a
+  // feature build. Keep it near 45s unless it names a complex integration.
+  const simpleAdd = !smallTask
+    && (category === 'build' || category === 'ops' || category === 'general')
+    && SIMPLE_ADD.test(text)
+    && !COMPLEX_ADD.test(text)
+    && largeScope === 0
+    && listItems < 3
+    && files.size <= 1
+    && matchesAny(MULTI_STEP, text) === 0
+    && matchesAny(THOROUGH, text) === 0
+  if (simpleAdd) {
+    category = 'small-add'
+    base = Math.min(base, 25)
+  }
+
+  let multiplier = 1
+  if (length > 160) multiplier *= 1.08
+  if (length > 500) multiplier *= 1.1
+  if (length > 1200) multiplier *= 1.12
+  if (length > 2500) multiplier *= 1.12
+
+  if (multiStep > 0) multiplier *= 1 + Math.min(2, multiStep) * 0.05
+  if (largeScope > 0) multiplier *= 1 + Math.min(2, largeScope) * 0.2
+  if (!smallTask && categories.length > 0) {
+    const integrations = matchesAny(INTEGRATIONS, text)
+    if (integrations > 0) multiplier *= 1 + Math.min(2, integrations) * 0.08
+  }
+  if (VERIFY.test(text)) multiplier *= 1.1
+  const thorough = matchesAny(THOROUGH, text)
+  if (thorough > 0) multiplier *= 1 + Math.min(2, thorough) * 0.1
+  const uncertainty = matchesAny(UNCERTAINTY, text)
+  if (uncertainty > 0) multiplier *= 1 + Math.min(2, uncertainty) * 0.08
+  if (QUICK_WORDS.test(text) && !largeScope) multiplier *= 0.8
+
+  let extraSeconds = 0
+  if (listItems > 1) extraSeconds += Math.min(80, (listItems - 1) * 10)
+  if (files.size > 1) extraSeconds += Math.min(60, (files.size - 1) * 5)
+  extraSeconds += Math.min(40, attachments.images * 10)
+  extraSeconds += Math.min(20, attachments.files * 5)
+  const codeBlocks = Math.min(3, Math.floor(count(/```/g, text) / 2))
+  extraSeconds += codeBlocks * 5
+
+  const rawSeconds = base * multiplier + extraSeconds
+  const seconds = clampSeconds(rawSeconds, limits)
+  const lowConfidence = category === 'general' || categories.length >= 3 || length > 1600 || uncertainty > 0 || categories.length === 0
+  const highConfidence = !lowConfidence && (smallTask || simpleAdd || (categories.length === 1 && length < 400))
+  const confidence = lowConfidence ? 'low' : highConfidence ? 'high' : 'medium'
+  const reason = `Heuristic: ${category} base ${base}s, multiplier ${multiplier.toFixed(2)}, +${Math.round(extraSeconds)}s adjustments.`
+  return { seconds, confidence, reason, category }
+}
+
+export { clampSeconds }

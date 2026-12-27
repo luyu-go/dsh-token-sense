@@ -1,0 +1,8 @@
+node_modules/
+package-lock.json
+test/e2e/mock*.log
+test/e2e/run*.stdout.jsonl
+test/e2e/run*.stderr.txt
+test/e2e/plugin-add.log
+test/e2e/profile-create.log
+.tmp-*

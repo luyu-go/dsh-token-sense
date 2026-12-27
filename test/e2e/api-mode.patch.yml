@@ -1,0 +1,23 @@
+# Optional E2E overlay: enable API estimation and pin the Token Sense
+# auxiliary-model preference to a model route served by the mock adapter.
+# An empty model config (the default bundle) falls back to the primary model.
+- id: agent-default-model
+  config:
+    provider: token-sense-test
+    model: mock-model
+
+- id: token-sense
+  config:
+    estimator: api
+    language: en
+    apiTimeoutMs: 5000
+
+- id: auxiliary-model-token-sense-estimate
+  config:
+    model:
+      provider: token-sense-test
+      model: picked-model
+
+- insert:
+    - id: token-sense-e2e-mock
+      name: 'token-sense-e2e-mock'

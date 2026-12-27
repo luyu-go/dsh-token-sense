@@ -1,0 +1,62 @@
+{
+  "name": "dsh-token-sense",
+  "version": "0.3.1",
+  "description": "Heuristic-first task time budgets with a Web adjustment control, opt-in API estimates, and user-adjustable countdown reminders for the main DeepSeek Harness Agent.",
+  "author": "luyu-go",
+  "homepage": "https://github.com/luyu-go/dsh-token-sense#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luyu-go/dsh-token-sense.git"
+  },
+  "bugs": {
+    "url": "https://github.com/luyu-go/dsh-token-sense/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "test/unit.test.mjs"
+  ],
+  "scripts": {
+    "test": "node --test test/unit.test.mjs"
+  },
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "time-budget",
+    "token-saving"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
