@@ -203,6 +203,12 @@ node --test test/unit.test.mjs
 
 **真实 DeepSeek 远端模型路由未在本次验证中单独调用**。通过 `cordis_inspect` 确认 `conversation.composer.dock` 中已注册且活动的 `token-sense-time-budget` 控件；界面代码经过一次独立审阅并修复了展开高度、反馈清空、语言切换与焦点问题，但本会话的桌面 CUA 访问授权请求超时，因此仍没有截图级视觉验证或真实鼠标点击验证。插件设置页中的模型选择控件、插件详情页、图标与控件在桌面界面中的实际渲染外观仍需在可见界面中确认。
 
+## Support / 打赏
+
+If Token Sense is useful to you, you can support its development via WeChat Pay. / 如果 Token Sense 对你有帮助，欢迎通过微信支付打赏支持开发。
+
+<img src="wx.jpg" alt="WeChat Pay / 微信打赏码" width="280">
+
 ## License
 
 [MIT](LICENSE)
