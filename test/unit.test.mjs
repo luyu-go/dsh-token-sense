@@ -7,9 +7,10 @@ import { ApiEstimateError, buildApiPrompt, estimateWithApi, parseApiEstimate } f
 import { DEFAULT_CONFIG, normalizeConfig } from '../src/config.js'
 import { TaskSenseEngine, attachmentCounts, isHumanMessage, isSubagent } from '../src/engine.js'
 import { estimateHeuristic } from '../src/heuristic.js'
-import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, createUserNotice, formatDuration, pickLanguage } from '../src/messages.js'
+import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, buildNextTaskMessage, createUserNotice, formatDuration, pickLanguage } from '../src/messages.js'
 import { parseTimeCommand, parseTimeDuration } from '../src/time-command.js'
 import { invalidDurationText, parseBudgetControl, usageText } from '../src/ui-command.js'
+import { registerLiveStatus } from '../src/remote.js'
 
 const LIMITS = { minSeconds: 10, maxSeconds: 900 }
 
@@ -68,10 +69,13 @@ test('config: defaults, overrides, and validation', () => {
   assert.equal(normalizeConfig(undefined).estimator, 'heuristic')
   assert.equal(DEFAULT_CONFIG.apiMaxHeuristicMultiple, 0)
   assert.equal(DEFAULT_CONFIG.apiContextMessages, 12)
-  assert.equal(DEFAULT_CONFIG.minSeconds, 10)
+  assert.equal(DEFAULT_CONFIG.mode, 'normal')
+  assert.equal(DEFAULT_CONFIG.reminderIntervalSeconds, 15)
+  assert.equal(DEFAULT_CONFIG.minSeconds, 5)
   assert.equal(DEFAULT_CONFIG.maxSeconds, 900)
   const config = normalizeConfig({
     estimator: 'heuristic',
+    mode: 'aggressive',
     reminderIntervalSeconds: 7,
     language: 'zh',
     includeSubagents: true,
@@ -82,11 +86,13 @@ test('config: defaults, overrides, and validation', () => {
     apiModel: ' model-b ',
   })
   assert.equal(config.reminderIntervalSeconds, 7)
+  assert.equal(config.mode, 'aggressive')
   assert.equal(config.apiProvider, 'provider-a')
   assert.equal(config.apiModel, 'model-b')
   assert.equal(config.apiMaxHeuristicMultiple, 1.5)
   assert(Object.isFrozen(config))
   assert.throws(() => normalizeConfig({ estimator: 'magic' }), /estimator/)
+  assert.throws(() => normalizeConfig({ mode: 'turbo' }), /mode/)
   assert.throws(() => normalizeConfig({ reminderIntervalSeconds: 0 }), /reminderIntervalSeconds/)
   assert.throws(() => normalizeConfig({ minSeconds: 100, maxSeconds: 90 }), /maxSeconds/)
   assert.throws(() => normalizeConfig({ includeSubagents: 'false' }), /includeSubagents/)
@@ -142,11 +148,16 @@ test('UI command: parses durations, actions, language hints, and usage errors', 
   assert.deepEqual(parseBudgetControl('extend 2m --lang en'), { action: 'extend', seconds: 120, language: 'en' })
   assert.deepEqual(parseBudgetControl('shorten 1m --lang zh'), { action: 'shorten', seconds: 60, language: 'zh' })
   assert.deepEqual(parseBudgetControl('clear --lang zh'), { action: 'clear', language: 'zh' })
+  assert.deepEqual(parseBudgetControl('next 3m --lang zh'), { action: 'next', seconds: 180, language: 'zh' })
+  assert.deepEqual(parseBudgetControl('next-clear --lang en'), { action: 'next-clear', language: 'en' })
+  assert.deepEqual(parseBudgetControl('mode gentle --lang zh'), { action: 'mode', mode: 'gentle', language: 'zh' })
+  assert.deepEqual(parseBudgetControl('mode aggressive --lang en'), { action: 'mode', mode: 'aggressive', language: 'en' })
+  assert.deepEqual(parseBudgetControl('mode turbo --lang en'), { action: 'invalid', reason: 'syntax', language: 'en' })
   assert.deepEqual(parseBudgetControl('extend nope --lang zh'), { action: 'invalid', reason: 'duration', language: 'zh' })
   assert.deepEqual(parseBudgetControl('set --lang zh'), { action: 'invalid', reason: 'duration', language: 'zh' })
   assert.deepEqual(parseBudgetControl('clear extra'), { action: 'invalid', reason: 'syntax', language: undefined })
   assert.deepEqual(parseBudgetControl('unknown --lang en'), { action: 'invalid', reason: 'syntax', language: 'en' })
-  assert.equal(usageText('zh'), '用法：/time-budget [5m | extend 2m | shorten 1m | clear | status]')
+  assert.equal(usageText('zh'), '用法：/time-budget [5m | extend 2m | shorten 1m | next 3m | next-clear | mode gentle|normal|aggressive | clear | status]')
   assert.match(usageText('en'), /^Usage: \/time-budget/)
   assert.equal(invalidDurationText('zh'), '时长无效。请输入例如 5m、90s 或 1h。')
   assert.match(invalidDurationText('en'), /^Invalid duration\./)
@@ -210,7 +221,7 @@ test('heuristic: zero-token estimates are bounded, rounded, and deterministic', 
       + '1. 先梳理所有模块和依赖\n2. 重写核心服务\n3. 更新前端页面和 API\n4. 添加并发缓存与持久化\n5. 完成回归测试和文档\n'
       + 'src/a.ts src/b.ts src/c.ts src/d.ts src/e.ts src/f.ts README.md package.json',
   }, LIMITS)
-  assert.equal(smallFeature.seconds, 80)
+  assert.equal(smallFeature.seconds, 215)
   assert(largeFeature.seconds > smallFeature.seconds)
   assert(largeFeature.seconds <= LIMITS.maxSeconds)
   assert.equal(largeFeature.seconds % 5, 0)
@@ -272,13 +283,13 @@ test('initial budget notices are one short imperative', () => {
     language: 'zh', budgetSeconds: 15, startedAt: at, deadlineAt: at + 15_000, now: at,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.equal(zh.content[0].text, '用户要求：15s 内完成。')
-  assert.doesNotMatch(zh.content[0].text, /预算|截止|已用|剩余|估算|调整|超时|<system-reminder>|\[token-sense\]/)
+  assert.equal(zh.content[0].text, '用户要求：15s 内完成。超时不要自行结束任务。')
+  assert.doesNotMatch(zh.content[0].text, /预算|截止|已用|剩余|估算|调整|<system-reminder>|\[token-sense\]/)
   const en = buildInitialMessage({
     language: 'en', budgetSeconds: 90, startedAt: at, deadlineAt: at + 90_000, now: at,
     method: 'heuristic', fallback: true, intervalSeconds: 5,
   })
-  assert.equal(en.content[0].text, 'User requirement: Finish this task in 1m 30s.')
+  assert.equal(en.content[0].text, 'User requirement: Finish this task in 1m 30s. Do not end the task on timeout.')
 
   const delayed = buildInitialMessage({
     language: 'zh', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 7_000,
@@ -289,16 +300,17 @@ test('initial budget notices are one short imperative', () => {
     language: 'en', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 40_000,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.match(exhausted.content[0].text, /The user required this task to be finished in 30s, but time is up\. Deliver the current result now\./)
-  assert.doesNotMatch(exhausted.content[0].text, /over by|deadline|used|elapsed/)
+  assert.equal(exhausted.content[0].text, 'User requirement: Finish this task in 30s. Do not end the task on timeout.')
+  assert.doesNotMatch(exhausted.content[0].text, /over by|deadline|used|elapsed|Deliver|wrap up/)
 
   const countdown = buildCountdownMessage({ language: 'zh', budgetSeconds: 360, startedAt: at, deadlineAt: at + 360_000, now: at + 100_000, urgent: false })
   assert.equal(countdown.content[0].text, '用户要求：还剩 4m 20s。')
   const urgent = buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 45_000, urgent: true })
-  assert.equal(urgent.content[0].text, 'User requirement: 15s left. Wrap up now.')
+  assert.equal(urgent.content[0].text, 'User requirement: 15s left.')
   const exact = buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 60_000, urgent: false })
-  assert.match(exact.content[0].text, /User requirement: time is up\. Deliver the current result now\./)
+  assert.equal(exact.content[0].text, 'User requirement: Time is up. Do not end the task because of it; continue until the work is done.')
   const overdue = buildCountdownMessage({ language: 'zh', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 62_000, urgent: false })
+  assert.equal(overdue.content[0].text, '用户要求：时间已到；不要因此结束任务，继续完成。')
   assert.doesNotMatch(overdue.content[0].text, /超时|overdue|62s/)
   assert(overdue.source.summary.length <= 120)
 })
@@ -315,13 +327,18 @@ test('adjustment notices confirm a changed budget without deadline or usage pros
     language: 'zh', action: 'set', active: true,
     budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 70_000, intervalSeconds: 5,
   })
-  assert.match(expired.content[0].text, /用户已将时间要求调整为 1m 00s，时间已到。立即交付当前结果。/)
-  assert.doesNotMatch(expired.content[0].text, /已超时|已超过|已用|预算/)
+  assert.equal(expired.content[0].text, '用户已将时间要求调整为 1m 00s。')
+  assert.doesNotMatch(expired.content[0].text, /已超时|已超过|已用|预算|立即|收尾/)
 
   const cleared = buildAdjustmentMessage({ language: 'zh', action: 'clear', active: true })
   assert.match(cleared.content[0].text, /用户已取消时间要求。/)
   const none = buildAdjustmentMessage({ language: 'en', action: 'shorten', active: false })
   assert.match(none.content[0].text, /There is no active time requirement to adjust\./)
+
+  const next = buildNextTaskMessage({ language: 'zh', action: 'next', seconds: 180 })
+  assert.equal(next.content[0].text, '用户已将下一任务的时间预设为 3m 00s。')
+  const nextCleared = buildNextTaskMessage({ language: 'en', action: 'next-clear' })
+  assert.equal(nextCleared.content[0].text, 'The user cleared the next-task time preset.')
 })
 
 test('API parser accepts JSON variations and rejects unusable answers', () => {
@@ -441,7 +458,7 @@ test('API estimator surfaces error finishes, thrown errors, missing routes, and 
   )
 })
 
-test('engine: new task, 5-second cadence, urgency, and stop at the deadline', async () => {
+test('engine: new task, 5-second cadence, urgency, and one final time-up notice', async () => {
   const start = 1_000_000
   const { engine, setNow, getNow } = engineWith({ reminderIntervalSeconds: 5 }, { now: start })
   const a = agent()
@@ -454,30 +471,38 @@ test('engine: new task, 5-second cadence, urgency, and stop at the deadline', as
   assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
   setNow(start + 5_000)
   const first = await engine.processStep(payload(a, [], { step: 3 }), enter())
-  assert.match(first.content[0].text, /用户要求：只剩 5s，立即收尾。/)
+  assert.match(first.content[0].text, /用户要求：只剩 5s。/)
   assert.equal(engine.states.get('s1').reminderCount, 1)
 
   setNow(start + 6_000)
   assert.equal(await engine.processStep(payload(a, [], { step: 4 }), enter()), undefined)
 
-  // Once the deadline is reached no overdue notice is injected.
+  // Crossing the deadline sends one notice that tells the model to keep going;
+  // later steps stay silent and never carry overdue numbers.
   setNow(start + 22_000)
-  assert.equal(await engine.processStep(payload(a, [], { step: 6 }), enter()), undefined)
-  assert.equal(engine.states.get('s1').reminderCount, 1)
+  const timeUp = await engine.processStep(payload(a, [], { step: 6 }), enter())
+  assert.equal(timeUp.content[0].text, '用户要求：时间已到；不要因此结束任务，继续完成。')
+  assert.doesNotMatch(timeUp.content[0].text, /超时|overdue|12s|22s/)
+  assert.equal(engine.states.get('s1').reminderCount, 2)
+  assert.equal(engine.states.get('s1').timeUpNotified, true)
 
   setNow(start + 10_000 + 60_001)
   assert.equal(await engine.processStep(payload(a, [], { step: 7 }), enter()), undefined)
-  assert.equal(engine.states.get('s1').reminderCount, 1)
+  assert.equal(engine.states.get('s1').reminderCount, 2)
   assert.equal(getNow(), start + 70_001)
 })
 
-test('engine: overdue reports are never queued for the main model', async () => {
+test('engine: one final time-up notice tells the model to continue, without overdue numbers', async () => {
   const start = 500_000
   const { engine, setNow } = engineWith({ reminderIntervalSeconds: 5 }, { now: start })
   const a = agent()
   await engine.processStep(payload(a, [human('解释一下什么是 Promise')]), enter())
   setNow(start + 46_000)
-  assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
+  const timeUp = await engine.processStep(payload(a, [], { step: 2 }), enter())
+  assert.match(timeUp.content[0].text, /用户要求：时间已到；不要因此结束任务，继续完成。/)
+  assert.doesNotMatch(timeUp.content[0].text, /超时|overdue|36s|46s/)
+  setNow(start + 51_000)
+  assert.equal(await engine.processStep(payload(a, [], { step: 3 }), enter()), undefined)
 })
 
 test('engine: a new human message resets budget and language; other claimed messages do not', async () => {
@@ -492,7 +517,7 @@ test('engine: a new human message resets budget and language; other claimed mess
     content: [{ type: 'text', text: 'Continue the goal.' }],
   }
   const reminder = await engine.processStep(payload(a, [synthetic], { turn: 2 }), enter())
-  assert.match(reminder.content[0].text, /用户要求：还剩 38s。/)
+  assert.match(reminder.content[0].text, /用户要求：还剩 1m 08s。/)
   assert.equal(engine.states.get('s1'), oldState)
 
   const next = await engine.processStep(payload(a, [human('Please fix the bug in src/app.ts and run tests')], { turn: 3 }), enter())
@@ -563,7 +588,9 @@ test('engine: user can set, extend, shorten, create, and clear a budget without 
   assert.equal(estimates, 1)
 
   setNow(start + 130_000)
-  assert.equal(await engine.processStep(payload(a, [], { step: 5 }), enter()), undefined)
+  const timeUp = await engine.processStep(payload(a, [], { step: 5 }), enter())
+  assert.match(timeUp.content[0].text, /用户要求：时间已到；不要因此结束任务，继续完成。/)
+  assert.equal(original.reminderCount, 1)
 
   setNow(start + 140_000)
   const cleared = await engine.processStep(payload(a, [human('取消时间限制')], { turn: 5 }), enter())
@@ -619,7 +646,7 @@ test('engine: Web budget controls update status and queue confirmations for the 
   // fail, and set creates a manual budget.
   const idle = engineWith({}, { now: start })
   const idleAgent = agent('idle')
-  assert.equal(idle.engine.applyUiCommand('idle', { action: 'status' }, start, 'en').text, 'No active time budget.')
+  assert.match(idle.engine.applyUiCommand('idle', { action: 'status' }, start, 'en').text, /^No active time budget\. Current mode: Normal/)
   assert.equal(idle.engine.applyUiCommand('idle', { action: 'clear' }, start, 'en').kind, 'success')
   assert.equal(idle.engine.applyUiCommand('idle', { action: 'extend', seconds: 60 }, start, 'en').kind, 'error')
   assert.equal(idle.engine.takePending(payload(idleAgent, [], { step: 2 })).length, 0)
@@ -632,6 +659,85 @@ test('engine: Web budget controls update status and queue confirmations for the 
   assert.match(cleared.text, /当前没有进行中的时间预算。/)
   assert.equal(idle.engine.states.has('idle'), false)
   assert.equal(idle.engine.takePending(payload(idleAgent, [], { step: 3 })).length, 1)
+})
+
+test('engine: next-task preset waits for a new task and live status reports exact timestamps', async () => {
+  const start = 3_000_000
+  const { engine, setNow } = engineWith({}, { now: start })
+  const a = agent('live')
+  await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')], { turn: 1 }), enter())
+
+  setNow(start + 4_000)
+  const current = engine.snapshotState('live', start + 4_000)
+  assert.deepEqual(current, {
+    active: true,
+    budgetMs: 10_000,
+    startedAt: start,
+    deadlineAt: start + 10_000,
+    method: 'heuristic',
+    nextBudgetMs: null,
+    mode: 'normal',
+    modeFactor: 1,
+    serverNow: start + 4_000,
+  })
+
+  const preset = engine.applyUiCommand('live', { action: 'next', seconds: 180 }, start + 4_000, 'zh')
+  assert.equal(preset.kind, 'success')
+  assert.match(preset.text, /下一任务预设：3m 00s/)
+  assert.equal(engine.takePending(payload(a, [], { step: 2 })).length, 0)
+  assert.equal(engine.snapshotState('live', start + 5_000).budgetMs, 10_000)
+  assert.equal(engine.snapshotState('live', start + 5_000).nextBudgetMs, 180_000)
+  assert.equal(engine.states.get('live').deadlineAt, start + 10_000)
+
+  setNow(start + 11_000)
+  const next = await engine.processStep(payload(a, [human('帮我修复 src/app.ts 的登录崩溃')], { turn: 2 }), enter())
+  assert.match(next.content[0].text, /用户要求：3m 00s 内完成。/)
+  assert.equal(engine.states.get('live').method, 'preset')
+  assert.equal(engine.states.get('live').deadlineAt, start + 11_000 + 180_000)
+  assert.equal(engine.snapshotState('live', start + 11_000).nextBudgetMs, null)
+
+  // A preset on an idle session is visible to the Web control before any task starts.
+  engine.applyUiCommand('idle-next', { action: 'next', seconds: 120 }, start, 'en')
+  const idle = engine.snapshotState('idle-next', start)
+  assert.equal(idle.active, false)
+  assert.equal(idle.nextBudgetMs, 120_000)
+  engine.applyUiCommand('idle-next', { action: 'next-clear' }, start, 'en')
+  assert.equal(engine.snapshotState('idle-next', start).nextBudgetMs, null)
+})
+
+test('engine: modes scale automatic estimates, keep presets/manual budgets exact, and warn about aggressive', async () => {
+  const start = 4_000_000
+  const { engine, setNow } = engineWith({ mode: 'aggressive' }, { now: start })
+  const a = agent('mode')
+  const aggressive = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')], { turn: 1 }), enter())
+  assert.match(aggressive.content[0].text, /用户要求：5s 内完成。/)
+  assert.equal(engine.states.get('mode').mode, 'aggressive')
+
+  const gentleMode = engine.applyUiCommand('mode', { action: 'mode', mode: 'gentle' }, start + 1_000, 'zh')
+  assert.equal(gentleMode.kind, 'success')
+  assert.match(gentleMode.text, /当前模式：温和/)
+  assert.doesNotMatch(gentleMode.text, /概率/)
+
+  setNow(start + 2_000)
+  const gentle = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')], { turn: 2 }), enter())
+  assert.match(gentle.content[0].text, /用户要求：15s 内完成。/)
+
+  const aggressiveMode = engine.applyUiCommand('mode', { action: 'mode', mode: 'aggressive' }, start + 2_000, 'zh')
+  assert.match(aggressiveMode.text, /激进模式更省 token.*被 AI 当成不合理要求而忽视.*可能没有 token 优化效果/)
+  engine.applyUiCommand('mode', { action: 'next', seconds: 60 }, start + 2_000, 'zh')
+
+  setNow(start + 3_000)
+  const preset = await engine.processStep(payload(a, [human('帮我修复 src/app.ts 的登录崩溃')], { turn: 3 }), enter())
+  assert.match(preset.content[0].text, /用户要求：1m 00s 内完成。/)
+  assert.equal(engine.states.get('mode').method, 'preset')
+  assert.equal(engine.states.get('mode').budgetMs, 60_000)
+
+  const manual = engine.applyUiCommand('mode', { action: 'set', seconds: 90 }, start + 4_000, 'zh')
+  assert.equal(manual.kind, 'success')
+  assert.equal(engine.states.get('mode').budgetMs, 90_000)
+  const live = engine.snapshotState('mode', start + 4_000)
+  assert.equal(live.mode, 'aggressive')
+  assert.equal(live.modeFactor, 0.6)
 })
 
 test('engine: estimation failure falls back to heuristics instead of blocking the step', async () => {
@@ -986,8 +1092,8 @@ test('plugin apply: API mode uses the picker route and an optional configured he
   const preStep = handlers.get('agent/pre-step')
   const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
   assert.equal(result.messages.length, 2)
-  // Local heuristic is 50s, so the explicit 1.5x safety cap limits the API's 900s to 75s.
-  assert.match(result.messages[1].content[0].text, /User requirement: Finish this task in 1m 15s\./)
+  // Local heuristic is 60s, so the explicit 1.5x safety cap limits the API's 900s to 90s.
+  assert.match(result.messages[1].content[0].text, /User requirement: Finish this task in 1m 30s\./)
   assert.doesNotMatch(result.messages[1].content[0].text, /estimated|3m 10s|15m 00s/)
   assert.equal(llmCalls.length, 1)
   assert.equal(llmCalls[0].provider, 'slot-provider')
@@ -1071,4 +1177,43 @@ test('bundle: declares the client entry and registers the Web budget control', (
   assert.match(client, /ctx\.remote\.commands\.execute/)
   assert.match(client, /--dsw-alias-/)
   assert.doesNotMatch(client, /dsh-client-ui-primitives/)
+})
+
+test('remote: status channel uses strict typert codecs and returns the engine snapshot', () => {
+  let provided
+  let contribution
+  const ctx = {
+    get(name) {
+      return name === 'typert'
+        ? { register(value) { contribution = value } }
+        : undefined
+    },
+    provide(name, value) {
+      provided = { name, value }
+      return () => {}
+    },
+  }
+  const snapshot = { active: true, budgetMs: 10_000, startedAt: 100, deadlineAt: 10_100, method: 'heuristic', nextBudgetMs: null, serverNow: 4_000 }
+  const engine = { snapshotState(key, now) { return key === 's1' ? { ...snapshot, serverNow: now } : null } }
+  assert.equal(registerLiveStatus(ctx, engine, () => 4_000), true)
+  assert.equal(provided.name, 'dsh-token-sense')
+  assert.equal(provided.value.typertRemote.service, provided.value)
+  assert.equal(provided.value.typertRemote.serviceKey, 'dsh-token-sense')
+  assert.equal(provided.value.typertRemote.namespace, 'dsh-token-sense')
+  assert.deepEqual(provided.value.status({ sessionId: 's1' }), snapshot)
+  assert.equal(provided.value.status({ sessionId: 'unknown' }), null)
+  assert.equal(provided.value.status(null), null)
+  assert.equal(contribution.package, 'dsh-token-sense')
+  assert.equal(contribution.invocations.length, 1)
+  const invocation = contribution.invocations[0]
+  assert.equal(invocation.service, 'dsh-token-sense')
+  assert.equal(invocation.namespace, 'dsh-token-sense')
+  assert.equal(invocation.method, 'status')
+  assert.equal(invocation.parameters[0].source, 'json')
+  assert.equal(invocation.parameters[0].codec.mode, 'strict')
+  assert.equal(invocation.parameters[0].codec.create().parse(123), 123)
+  assert.equal(invocation.result.mode, 'strict')
+  assert.equal(typeof invocation.result.encode, 'function')
+  assert.equal(typeof invocation.result.typeSymbol, 'string')
+  assert.equal(registerLiveStatus({ get() { return undefined } }, engine), false)
 })

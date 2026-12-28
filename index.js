@@ -5,6 +5,7 @@ import { normalizeConfig } from './src/config.js'
 import { TaskSenseEngine, isSubagent } from './src/engine.js'
 import { estimateHeuristic } from './src/heuristic.js'
 import { pickLanguage } from './src/messages.js'
+import { registerLiveStatus } from './src/remote.js'
 import { invalidDurationText, parseBudgetControl, usageText } from './src/ui-command.js'
 
 export const name = 'token-sense'
@@ -146,8 +147,8 @@ function installBudgetCommand(ctx, engine, config) {
     if (commands === undefined || commands === null || typeof commands.register !== 'function') return false
     const definition = {
       name: 'time-budget',
-      description: 'Adjust the current Token Sense time budget.',
-      input: { hint: '[5m | extend 2m | shorten 1m | clear | status]' },
+      description: 'Adjust the Token Sense budget, next-task preset, or saving mode.',
+      input: { hint: '[5m | extend 2m | shorten 1m | next 3m | next-clear | mode gentle|normal|aggressive | clear | status]' },
       recordInput: false,
       handler: ({ agent, rawInput }) => {
         const parsed = parseBudgetControl(rawInput)
@@ -294,6 +295,7 @@ export function apply(ctx, rawConfig) {
     },
   })
   installBudgetCommand(ctx, engine, config)
+  registerLiveStatus(ctx, engine)
 
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()

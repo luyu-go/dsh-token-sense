@@ -9,6 +9,7 @@
 - id: token-sense
   config:
     estimator: api
+    reminderIntervalSeconds: 5
     language: en
     apiTimeoutMs: 5000
 

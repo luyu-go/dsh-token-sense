@@ -2,7 +2,8 @@
 
 export const DEFAULT_CONFIG = Object.freeze({
   estimator: 'heuristic',
-  reminderIntervalSeconds: 5,
+  mode: 'normal',
+  reminderIntervalSeconds: 15,
   language: 'auto',
   apiProvider: '',
   apiModel: '',
@@ -10,7 +11,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   apiMaxOutputTokens: 512,
   apiContextMessages: 12,
   apiMaxHeuristicMultiple: 0,
-  minSeconds: 10,
+  minSeconds: 5,
   maxSeconds: 900,
   includeSubagents: false,
 })
@@ -52,6 +53,9 @@ export function normalizeConfig(input) {
   if (!['auto', 'zh', 'en'].includes(raw.language)) {
     throw new TypeError('token-sense: language must be "auto", "zh", or "en"')
   }
+  if (!['gentle', 'normal', 'aggressive'].includes(raw.mode)) {
+    throw new TypeError('token-sense: mode must be "gentle", "normal", or "aggressive"')
+  }
   if (typeof raw.includeSubagents !== 'boolean') {
     throw new TypeError('token-sense: includeSubagents must be a boolean')
   }
@@ -74,6 +78,7 @@ export function normalizeConfig(input) {
   }
   return Object.freeze({
     estimator: raw.estimator,
+    mode: raw.mode,
     reminderIntervalSeconds: integer(raw, 'reminderIntervalSeconds', 1, 3600),
     language: raw.language,
     apiProvider,

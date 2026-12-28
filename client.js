@@ -22,45 +22,104 @@ window.__ModuleLoader__.load({
     })()
 
     const LOCALE_NS = 'token-sense-ui'
+    const REMOTE_NAMESPACE = 'dsh-token-sense'
+    const REMOTE_DESCRIPTORS = [{
+      id: `${REMOTE_NAMESPACE}#${REMOTE_NAMESPACE}/status`,
+      service: REMOTE_NAMESPACE,
+      namespace: REMOTE_NAMESPACE,
+      method: 'status',
+      invocation: { kind: 'direct' },
+      parameters: [{
+        name: 'args',
+        wire: 'args',
+        source: 'json',
+        codec: {
+          mode: 'strict',
+          typeSymbol: `${REMOTE_NAMESPACE}/args/status`,
+          create: () => ({ parse: value => value }),
+        },
+      }],
+      result: { mode: 'src-json' },
+    }]
     const STRINGS = {
       zh: {
         trigger: '时间预算',
         triggerTitle: '打开时间预算控制',
-        title: '调整当前任务时间',
-        refresh: '查看当前预算',
-        refreshTitle: '读取当前时间预算',
+        title: '时间预算',
         close: '关闭时间预算面板',
-        hint: '只调整当前任务；结果会显示在这里，并在下一次模型调用时告知主 AI。',
+        currentLabel: '当前任务',
+        usedShort: '用时',
+        nextShort: '下一任务',
+        budgetLabel: '预算',
+        usedLabel: '已用',
+        remainingLabel: '剩余',
+        timeHintReached: '已到时间提示',
+        noActive: '当前没有进行中的时间预算。',
+        nextTaskLabel: '下一任务预设',
+        notSet: '未设置',
+        modeLabel: '模式',
+        modeGentle: '温和',
+        modeNormal: '普通',
+        modeAggressive: '激进',
+        modeNote: '模式只影响之后的新任务；当前任务可用下方按钮调整。',
+        aggressiveWarning: '激进模式时间更短、更省 token；但时间过短时有概率被 AI 当成不合理要求而忽视，可能反而没有 token 优化效果。',
         extend1: '+1 分钟',
         extend5: '+5 分钟',
         shorten1: '-1 分钟',
-        clear: '取消限制',
-        setLabel: '设定为',
-        placeholder: '例如 5m、300s、1h',
-        apply: '设置',
+        setLabel: '设定当前任务为',
+        nextSetLabel: '预设下一任务为',
+        minutes: '分',
+        seconds: '秒',
+        apply: '设定',
+        applyNext: '设为下一任务',
         working: '处理中…',
         errorGeneric: '时间预算调整失败，请稍后重试。',
-        emptyDuration: '请输入时间，例如 5m 或 90s。',
+        invalidDuration: '请输入 5 秒到 24 小时之间的时间。',
+        hint: '当前时间与已用时间会自动刷新；下一任务预设只会在新任务开始时生效。',
       },
       en: {
         trigger: 'Time budget',
         triggerTitle: 'Open time budget controls',
-        title: "Adjust this task's time",
-        refresh: 'View budget',
-        refreshTitle: 'Read the current time budget',
+        title: 'Time budget',
         close: 'Close time budget panel',
-        hint: 'Applies to this task only. Results appear here and are reported to the agent on its next model call.',
+        currentLabel: 'Current task',
+        usedShort: 'Used',
+        nextShort: 'Next task',
+        budgetLabel: 'Budget',
+        usedLabel: 'Used',
+        remainingLabel: 'Left',
+        timeHintReached: 'Time hint reached',
+        noActive: 'No active time budget.',
+        nextTaskLabel: 'Next-task preset',
+        notSet: 'Not set',
+        modeLabel: 'Mode',
+        modeGentle: 'Gentle',
+        modeNormal: 'Normal',
+        modeAggressive: 'Aggressive',
+        modeNote: 'The mode applies to new tasks; use the controls below to adjust the current one.',
+        aggressiveWarning: 'Aggressive uses shorter limits to save more tokens, but a limit that is too short may be ignored as unreasonable, so token savings are not guaranteed.',
         extend1: '+1 min',
         extend5: '+5 min',
         shorten1: '-1 min',
-        clear: 'Clear limit',
-        setLabel: 'Set to',
-        placeholder: 'e.g. 5m, 300s, 1h',
+        setLabel: 'Set current task to',
+        nextSetLabel: 'Preset next task to',
+        minutes: 'm',
+        seconds: 's',
         apply: 'Set',
+        applyNext: 'Set for next task',
         working: 'Working…',
         errorGeneric: 'Could not update the time budget. Try again.',
-        emptyDuration: 'Enter a duration such as 5m or 90s.',
+        invalidDuration: 'Enter a time from 5 seconds to 24 hours.',
+        hint: 'Current and elapsed time refresh automatically. The next-task preset applies only when a new task starts.',
       },
+    }
+
+    function formatSeconds(value) {
+      const seconds = Math.max(0, Math.floor(value))
+      if (seconds < 60) return `${seconds}s`
+      const minutes = Math.floor(seconds / 60)
+      if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`
+      return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`
     }
 
     const STYLE = `
@@ -192,6 +251,61 @@ window.__ModuleLoader__.load({
 .ts-ui-status.is-loading {
   color: var(--dsw-alias-label-secondary);
 }
+.ts-ui-live {
+  margin-top: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  font-variant-numeric: tabular-nums;
+}
+.ts-ui-liveNext {
+  margin-top: 3px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+}
+.ts-ui-modeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ts-ui-modeButtons {
+  display: inline-flex;
+  gap: 4px;
+}
+.ts-ui-mode {
+  appearance: none;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ts-ui-mode:hover:not([aria-disabled='true']) {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+.ts-ui-mode.is-active {
+  border-color: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-brand-primary);
+  font-weight: 600;
+}
+.ts-ui-mode[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+.ts-ui-modeNote {
+  margin-top: 6px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
 .ts-ui-actions,
 .ts-ui-form {
   display: flex;
@@ -255,6 +369,18 @@ window.__ModuleLoader__.load({
 .ts-ui-input[readonly] {
   opacity: 0.55;
 }
+.ts-ui-number {
+  width: 58px;
+}
+.ts-ui-unit {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+}
+.ts-ui-next {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--dsw-alias-border-l1);
+}
 .ts-ui-hint {
   margin-top: 8px;
   color: var(--dsw-alias-label-secondary);
@@ -311,16 +437,73 @@ window.__ModuleLoader__.load({
           return active.startsWith('zh') ? 'zh' : 'en'
         }
 
+        const getService = name => {
+          try {
+            return typeof ctx.get === 'function' ? ctx.get(name) : undefined
+          } catch {
+            return undefined
+          }
+        }
+        let remoteMounted = false
+        function mountRemoteStatus() {
+          if (remoteMounted) return
+          remoteMounted = true
+          try {
+            const remote = getService('remote') ?? ctx.remote
+            if (!remote || typeof remote.$mount !== 'function') {
+              remoteMounted = false
+              return
+            }
+            Promise.resolve(remote.$mount({ package: REMOTE_NAMESPACE, descriptors: REMOTE_DESCRIPTORS }))
+              .catch(cause => {
+                remoteMounted = false
+                console.warn('token-sense: live status channel mount failed', cause)
+              })
+          } catch (cause) {
+            remoteMounted = false
+            console.warn('token-sense: live status channel mount threw', cause)
+          }
+        }
+        function remoteNamespace() {
+          for (const key of [`remote:${REMOTE_NAMESPACE}`, `remote.${REMOTE_NAMESPACE}`]) {
+            const namespace = getService(key)
+            if (namespace) return namespace
+          }
+          try {
+            const remote = getService('remote') ?? ctx.remote
+            return remote?.[REMOTE_NAMESPACE] ?? null
+          } catch {
+            return null
+          }
+        }
+        async function readLiveStatus(sessionId) {
+          const namespace = remoteNamespace()
+          if (!namespace) {
+            mountRemoteStatus()
+            return null
+          }
+          if (typeof namespace.status !== 'function') return null
+          const response = await namespace.status({ sessionId })
+          if (response && response.ok === true) return response.value ?? null
+          if (response && response.ok === false) return null
+          return response ?? null
+        }
+        mountRemoteStatus()
+
         function TimeBudgetControl(props) {
           const { sessionId } = props
           const lang = useSyncExternalStore(subscribeLocale, readUiLanguage, () => 'en')
           const panelId = useId()
           const [openFor, setOpenFor] = useState(null)
-          const [status, setStatus] = useState({ sessionId: null, text: '' })
+          const [live, setLive] = useState({ sessionId: null, value: null, receivedAt: 0 })
           const [error, setError] = useState('')
           const [busy, setBusy] = useState(false)
-          const [custom, setCustom] = useState('5m')
+          const [minutes, setMinutes] = useState('5')
+          const [seconds, setSeconds] = useState('0')
+          const [nextMinutes, setNextMinutes] = useState('5')
+          const [nextSeconds, setNextSeconds] = useState('0')
           const [panelPosition, setPanelPosition] = useState(null)
+          const [, setTick] = useState(0)
           const requestRef = useRef(0)
           const mountedRef = useRef(true)
           const triggerRef = useRef(null)
@@ -349,7 +532,6 @@ window.__ModuleLoader__.load({
             setBusy(false)
             setError('')
             setPanelPosition(null)
-            setStatus({ sessionId: null, text: '' })
             if (restoreFocus) triggerRef.current?.focus()
           }
 
@@ -365,9 +547,36 @@ window.__ModuleLoader__.load({
             requestRef.current++
             setBusy(false)
             setError('')
-            setStatus(previous =>
-              previous.sessionId === null && previous.text === '' ? previous : { sessionId: null, text: '' })
           }, [sessionId, lang])
+
+          // The trigger and the open panel both tick locally from the Host's
+          // timestamps, so elapsed time updates continuously without polling a command.
+          useEffect(() => {
+            const timer = window.setInterval(() => setTick(value => value + 1), 250)
+            return () => window.clearInterval(timer)
+          }, [])
+
+          useEffect(() => {
+            if (!sessionId) return undefined
+            let cancelled = false
+            const refresh = async () => {
+              try {
+                const value = await readLiveStatus(sessionId)
+                if (!cancelled && mountedRef.current && value) {
+                  setLive({ sessionId, value, receivedAt: Date.now() })
+                }
+              } catch {
+                // A transient status-channel failure must not break the control;
+                // the next poll retries and explicit commands still work.
+              }
+            }
+            void refresh()
+            const timer = window.setInterval(refresh, 1000)
+            return () => {
+              cancelled = true
+              window.clearInterval(timer)
+            }
+          }, [sessionId])
 
           // The panel is anchored above its trigger in the viewport, so its
           // expansion never changes the host composer dock's single-line row.
@@ -403,14 +612,10 @@ window.__ModuleLoader__.load({
             return () => window.removeEventListener('keydown', onKeyDown)
           }, [isOpen])
 
-          // Opening or switching the panel stays side-effect free: every
-          // /time-budget execution logs a visible command row in Chat, so only
-          // explicit user actions below run a command and return fresh status.
           const run = async (line) => {
             const request = ++requestRef.current
             setBusy(true)
             setError('')
-            setStatus({ sessionId: null, text: '' })
             try {
               const envelope = await ctx.remote.commands.execute(sessionId, line, [])
               if (!mountedRef.current || request !== requestRef.current) return
@@ -430,7 +635,14 @@ window.__ModuleLoader__.load({
                 setError(result.text || t('errorGeneric'))
                 return
               }
-              setStatus({ sessionId, text: result.text || '' })
+              try {
+                const value = await readLiveStatus(sessionId)
+                if (mountedRef.current && request === requestRef.current && value) {
+                  setLive({ sessionId, value, receivedAt: Date.now() })
+                }
+              } catch {
+                // The next poll retries reading the live status.
+              }
             } catch (cause) {
               console.warn('token-sense: time-budget UI request threw', cause)
               if (mountedRef.current && request === requestRef.current) setError(t('errorGeneric'))
@@ -441,10 +653,54 @@ window.__ModuleLoader__.load({
 
           if (!sessionId) return null
 
+          const data = live.sessionId === sessionId ? live.value : null
+          const active = data?.active === true
+          const mode = data?.mode === 'gentle' || data?.mode === 'normal' || data?.mode === 'aggressive'
+            ? data.mode
+            : 'normal'
+          const modeText = t(mode === 'gentle' ? 'modeGentle' : mode === 'aggressive' ? 'modeAggressive' : 'modeNormal')
+          const clock = data && typeof data.serverNow === 'number'
+            ? data.serverNow + (Date.now() - live.receivedAt)
+            : Date.now()
+          let usedMs = 0
+          let remainingMs = 0
+          if (active) {
+            usedMs = Math.max(0, clock - data.startedAt)
+            remainingMs = Math.max(0, data.deadlineAt - clock)
+          }
+          const budgetText = active ? formatSeconds(data.budgetMs / 1000) : ''
+          const usedText = formatSeconds(usedMs / 1000)
+          const remainingText = formatSeconds(remainingMs / 1000)
+          const nextSecondsValue = data && typeof data.nextBudgetMs === 'number' && data.nextBudgetMs > 0
+            ? Math.round(data.nextBudgetMs / 1000)
+            : null
+          const nextText = nextSecondsValue === null ? t('notSet') : formatSeconds(nextSecondsValue)
+          const liveText = active
+            ? `${t('budgetLabel')} ${budgetText} · ${t('usedLabel')} ${usedText} · ${remainingMs > 0 ? `${t('remainingLabel')} ${remainingText}` : t('timeHintReached')}`
+            : t('noActive')
+          let triggerText = `${t('trigger')} · ${modeText}`
+          if (active) triggerText = `${t('usedShort')} ${usedText} · ${t('budgetLabel')} ${budgetText} · ${modeText}`
+          else if (nextSecondsValue !== null) triggerText = `${t('nextShort')} ${formatSeconds(nextSecondsValue)} · ${modeText}`
+          const triggerTitle = data === null ? t('triggerTitle') : triggerText
+
+          function partsOf(ms) {
+            const total = Math.max(0, Math.round(ms / 1000))
+            return { minutes: String(Math.floor(total / 60)), seconds: String(total % 60) }
+          }
+
           const openPanel = () => {
+            if (data?.active) {
+              const parts = partsOf(data.budgetMs)
+              setMinutes(parts.minutes)
+              setSeconds(parts.seconds)
+            }
+            if (nextSecondsValue !== null) {
+              const parts = partsOf(nextSecondsValue * 1000)
+              setNextMinutes(parts.minutes)
+              setNextSeconds(parts.seconds)
+            }
             setOpenFor(sessionId)
             setError('')
-            setStatus({ sessionId: null, text: '' })
             setPanelPosition(measurePanel())
           }
           const toggle = () => {
@@ -455,18 +711,46 @@ window.__ModuleLoader__.load({
             if (busy) return
             void run(`/time-budget ${input} --lang ${lang}`)
           }
-          const submitCustom = (event) => {
+          const parseParts = (minuteValue, secondValue) => {
+            if (minuteValue === '' || secondValue === '') return null
+            const mm = Number(minuteValue)
+            const ss = Number(secondValue)
+            if (!Number.isInteger(mm) || !Number.isInteger(ss) || mm < 0 || ss < 0 || ss > 59) return null
+            const total = mm * 60 + ss
+            return total >= 5 && total <= 86400 ? total : null
+          }
+          const submitCurrent = (event) => {
             event.preventDefault()
             if (busy) return
-            const value = custom.trim()
-            if (value === '') {
-              setError(t('emptyDuration'))
+            const total = parseParts(minutes, seconds)
+            if (total === null) {
+              setError(t('invalidDuration'))
               return
             }
-            act(`set ${value}`)
+            act(`set ${total}s`)
           }
-          const currentStatus = status.sessionId === sessionId ? status.text : ''
-          const statusText = busy ? t('working') : currentStatus
+          const submitNext = (event) => {
+            event.preventDefault()
+            if (busy) return
+            const total = parseParts(nextMinutes, nextSeconds)
+            if (total === null) {
+              setError(t('invalidDuration'))
+              return
+            }
+            act(`next ${total}s`)
+          }
+          const numberInput = (id, value, setter, maximum) => h('input', {
+            id,
+            className: 'ts-ui-input ts-ui-number',
+            type: 'number',
+            inputMode: 'numeric',
+            min: 0,
+            max: maximum,
+            step: 1,
+            value,
+            readOnly: busy,
+            onChange: event => setter(event.target.value),
+          })
 
           const usePortal = createPortal !== null && panelPosition !== null && typeof document !== 'undefined'
           const panel = h('section', {
@@ -487,28 +771,40 @@ window.__ModuleLoader__.load({
           },
             h('div', { className: 'ts-ui-header' },
               h('span', { className: 'ts-ui-title' }, t('title')),
-              h('div', { className: 'ts-ui-headerActions' },
-                h('button', {
-                  type: 'button',
-                  className: 'ts-ui-link',
-                  onClick: () => act('status'),
-                  'aria-disabled': busy,
-                  title: t('refreshTitle'),
-                }, t('refresh')),
-                h('button', {
-                  type: 'button',
-                  className: 'ts-ui-close',
-                  onClick: () => closePanel(true),
-                  'aria-label': t('close'),
-                  title: t('close'),
-                }, '×'),
-              ),
+              h('button', {
+                type: 'button',
+                className: 'ts-ui-close',
+                onClick: () => closePanel(true),
+                'aria-label': t('close'),
+                title: t('close'),
+              }, '×'),
             ),
-            statusText ? h('div', {
-              className: `ts-ui-status${busy ? ' is-loading' : ''}`,
+            h('div', {
+              className: 'ts-ui-live',
               role: 'status',
               'aria-live': 'polite',
-            }, statusText) : null,
+            },
+              h('div', null, liveText),
+              h('div', { className: 'ts-ui-liveNext' }, `${t('nextTaskLabel')}: ${nextText}`),
+            ),
+            h('div', { className: 'ts-ui-modeRow' },
+              h('span', { className: 'ts-ui-caption' }, t('modeLabel')),
+              h('div', {
+                className: 'ts-ui-modeButtons',
+                role: 'group',
+                'aria-label': t('modeLabel'),
+              },
+                ['gentle', 'normal', 'aggressive'].map(name => h('button', {
+                  key: name,
+                  type: 'button',
+                  className: `ts-ui-mode${mode === name ? ' is-active' : ''}`,
+                  'aria-pressed': mode === name,
+                  'aria-disabled': busy,
+                  onClick: () => act(`mode ${name}`),
+                }, t(name === 'gentle' ? 'modeGentle' : name === 'aggressive' ? 'modeAggressive' : 'modeNormal')))
+              ),
+            ),
+            h('div', { className: 'ts-ui-modeNote' }, mode === 'aggressive' ? t('aggressiveWarning') : t('modeNote')),
             h('div', { className: 'ts-ui-actions' },
               h('button', {
                 type: 'button', className: 'ts-ui-action', 'aria-disabled': busy,
@@ -522,29 +818,32 @@ window.__ModuleLoader__.load({
                 type: 'button', className: 'ts-ui-action', 'aria-disabled': busy,
                 onClick: () => act('shorten 1m'),
               }, t('shorten1')),
-              h('button', {
-                type: 'button', className: 'ts-ui-action', 'aria-disabled': busy,
-                onClick: () => act('clear'),
-              }, t('clear')),
             ),
-            h('form', { className: 'ts-ui-form', onSubmit: submitCustom },
-              h('label', { className: 'ts-ui-caption', htmlFor: `${panelId}-duration` }, t('setLabel')),
-              h('input', {
-                id: `${panelId}-duration`,
-                className: 'ts-ui-input',
-                type: 'text',
-                inputMode: 'text',
-                value: custom,
-                placeholder: t('placeholder'),
-                maxLength: 24,
-                readOnly: busy,
-                autoComplete: 'off',
-                spellCheck: false,
-                onChange: event => setCustom(event.target.value),
-              }),
+            h('form', { className: 'ts-ui-form', onSubmit: submitCurrent },
+              h('label', {
+                className: 'ts-ui-caption',
+                htmlFor: `${panelId}-minutes`,
+              }, t('setLabel')),
+              numberInput(`${panelId}-minutes`, minutes, setMinutes, 1440),
+              h('span', { className: 'ts-ui-unit' }, t('minutes')),
+              numberInput(`${panelId}-seconds`, seconds, setSeconds, 59),
+              h('span', { className: 'ts-ui-unit' }, t('seconds')),
               h('button', {
                 type: 'submit', className: 'ts-ui-submit', 'aria-disabled': busy,
               }, busy ? t('working') : t('apply')),
+            ),
+            h('form', { className: 'ts-ui-form ts-ui-next', onSubmit: submitNext },
+              h('label', {
+                className: 'ts-ui-caption',
+                htmlFor: `${panelId}-next-minutes`,
+              }, t('nextSetLabel')),
+              numberInput(`${panelId}-next-minutes`, nextMinutes, setNextMinutes, 1440),
+              h('span', { className: 'ts-ui-unit' }, t('minutes')),
+              numberInput(`${panelId}-next-seconds`, nextSeconds, setNextSeconds, 59),
+              h('span', { className: 'ts-ui-unit' }, t('seconds')),
+              h('button', {
+                type: 'submit', className: 'ts-ui-submit', 'aria-disabled': busy,
+              }, busy ? t('working') : t('applyNext')),
             ),
             h('div', { className: 'ts-ui-hint' }, t('hint')),
             error ? h('div', { className: 'ts-ui-error', role: 'alert' }, error) : null,
@@ -559,8 +858,8 @@ window.__ModuleLoader__.load({
               onClick: toggle,
               'aria-expanded': isOpen,
               'aria-controls': isOpen ? panelId : undefined,
-              title: t('triggerTitle'),
-            }, h(ClockIcon), h('span', null, t('trigger'))),
+              title: triggerTitle,
+            }, h(ClockIcon), h('span', null, triggerText)),
             isOpen ? (usePortal ? createPortal(panel, document.body) : panel) : null,
           )
         }

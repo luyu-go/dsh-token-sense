@@ -56,7 +56,11 @@ const secondNotices = mainCalls[1].messages.filter(message => message.kind === '
 assert(secondNotices.length >= 2, 'the second main call must retain the budget and add a countdown')
 const last = secondNotices.at(-1).text
 if (mode === 'ui') {
-  const adjustment = secondNotices.find(message => /时间要求延长为 2m 30s。/.test(message.text))
+  const initialSeconds = Number(/Finish this task in (\d+)s\./.exec(firstBudget[0].text)?.[1])
+  assert(Number.isFinite(initialSeconds), 'UI mode needs a compact initial budget to validate the extension')
+  const extendedSeconds = initialSeconds + 120
+  const expected = `时间要求延长为 ${Math.floor(extendedSeconds / 60)}m ${String(extendedSeconds % 60).padStart(2, '0')}s。`
+  const adjustment = secondNotices.find(message => message.text.includes(expected))
   assert(adjustment, 'UI command mode must inject the budget-adjustment confirmation')
   assert(
     mainCalls[1].messages.every(message => !String(message.text ?? '').includes('/time-budget')),

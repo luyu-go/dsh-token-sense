@@ -18,7 +18,11 @@
         # apiProvider/apiModel when both are set, or the current conversation
         # model; failures fall back to heuristics.
         estimator: heuristic
-        reminderIntervalSeconds: 5
+        # gentle = 1.4x time, normal = 1x (default), aggressive = 0.6x time.
+        mode: normal
+        # 15s default cadence saves reminder tokens; the Web control still
+        # updates live every 250ms locally.
+        reminderIntervalSeconds: 15
         language: auto
         apiProvider: ''
         apiModel: ''
@@ -26,6 +30,6 @@
         apiMaxOutputTokens: 512
         apiContextMessages: 12
         apiMaxHeuristicMultiple: 0
-        minSeconds: 10
+        minSeconds: 5
         maxSeconds: 900
         includeSubagents: false

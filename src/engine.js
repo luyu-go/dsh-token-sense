@@ -1,7 +1,8 @@
 /** Per-session budget state machine. All reminders are returned to the Host for injection. */
 
 import { estimateHeuristic } from './heuristic.js'
-import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, formatDuration, pickLanguage } from './messages.js'
+import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, buildNextTaskMessage, formatDuration, pickLanguage } from './messages.js'
+import { MODE_FACTORS, MODE_NAMES, normalizeMode, scaleForMode } from './modes.js'
 import { parseTimeCommand } from './time-command.js'
 
 function sessionOf(agent) {
@@ -47,8 +48,10 @@ export class TaskSenseEngine {
     this.estimateTask = estimateTask
     this.now = now
     this.warn = warn
+    this.mode = normalizeMode(config.mode)
     this.states = new Map()
     this.pending = new Map()
+    this.nextBudgets = new Map()
     this.disposed = false
   }
 
@@ -85,29 +88,38 @@ export class TaskSenseEngine {
         return undefined
       }
       let estimate
-      try {
-        estimate = await this.estimateTask({
-          agent,
-          session,
-          payload,
-          text,
-          attachments,
-          turn: payload.turn,
-          heuristic,
-          limits,
-          signal: payload.signal,
-          claimedIds: human.map(message => message.id).filter(Boolean),
-        })
-      } catch (error) {
-        if (payload.signal?.aborted) return undefined
-        this.warn('task estimation failed; using heuristics', error)
-        estimate = { ...heuristic, method: 'heuristic', fallback: true }
+      const presetSeconds = this.nextBudgets.get(key)
+      if (presetSeconds !== undefined) {
+        this.nextBudgets.delete(key)
+        estimate = { seconds: presetSeconds, method: 'preset', fallback: false }
+      } else {
+        try {
+          estimate = await this.estimateTask({
+            agent,
+            session,
+            payload,
+            text,
+            attachments,
+            turn: payload.turn,
+            heuristic,
+            limits,
+            signal: payload.signal,
+            claimedIds: human.map(message => message.id).filter(Boolean),
+          })
+        } catch (error) {
+          if (payload.signal?.aborted) return undefined
+          this.warn('task estimation failed; using heuristics', error)
+          estimate = { ...heuristic, method: 'heuristic', fallback: true }
+        }
       }
       if (this.disposed || payload.signal?.aborted) return undefined
       if (!estimate || !Number.isFinite(estimate.seconds) || estimate.seconds <= 0) {
         estimate = { ...heuristic, method: 'heuristic', fallback: true }
       }
-      const seconds = Math.round(estimate.seconds)
+      const mode = this.mode
+      const seconds = Math.round(
+        estimate.method === 'preset' ? estimate.seconds : scaleForMode(estimate.seconds, mode, limits),
+      )
       const budgetMs = seconds * 1000
       const injectedAt = this.now()
       const intervalMs = this.config.reminderIntervalSeconds * 1000
@@ -115,11 +127,13 @@ export class TaskSenseEngine {
         startedAt: now,
         deadlineAt: now + budgetMs,
         budgetMs,
-        method: estimate.method === 'api' ? 'api' : 'heuristic',
+        method: estimate.method === 'api' ? 'api' : estimate.method === 'preset' ? 'preset' : 'heuristic',
+        mode,
         fallback: estimate.fallback === true,
         language: pickLanguage(this.config.language, text),
         lastBucket: Math.floor(Math.max(0, injectedAt - now) / intervalMs),
         reminderCount: 0,
+        timeUpNotified: false,
         turn: payload.turn,
       }
       this.states.set(key, state)
@@ -137,9 +151,21 @@ export class TaskSenseEngine {
 
     const state = this.states.get(key)
     if (state === undefined) return undefined
-    // The budget is a one-shot scope constraint: once it is exhausted, stop
-    // adding notices instead of nagging the main model with overdue reports.
-    if (now >= state.deadlineAt) return undefined
+    // Crossing the deadline produces one explicit "keep going" notice. Later
+    // steps stay silent so the main model is never nagged with overdue reports.
+    if (now >= state.deadlineAt) {
+      if (state.timeUpNotified) return undefined
+      state.timeUpNotified = true
+      state.reminderCount++
+      return buildCountdownMessage({
+        language: state.language,
+        budgetSeconds: Math.round(state.budgetMs / 1000),
+        startedAt: state.startedAt,
+        deadlineAt: state.deadlineAt,
+        now: state.deadlineAt,
+        urgent: false,
+      })
+    }
     const intervalMs = this.config.reminderIntervalSeconds * 1000
     const bucket = Math.floor(Math.max(0, now - state.startedAt) / intervalMs)
     if (bucket <= state.lastBucket) return undefined
@@ -169,6 +195,15 @@ export class TaskSenseEngine {
   adjustBudget(key, command, now, text) {
     const language = pickLanguage(this.config.language, text)
     const existing = this.states.get(key)
+    if (command.action === 'next' || command.action === 'next-clear') {
+      if (command.action === 'next-clear') {
+        this.nextBudgets.delete(key)
+        return buildNextTaskMessage({ language, action: 'next-clear' })
+      }
+      const nextSeconds = Math.min(86400, Math.max(5, Math.round(command.seconds)))
+      this.nextBudgets.set(key, nextSeconds)
+      return buildNextTaskMessage({ language, action: 'next', seconds: nextSeconds })
+    }
     if (command.action === 'clear') {
       this.states.delete(key)
       return buildAdjustmentMessage({ language, action: 'clear', active: existing !== undefined })
@@ -187,10 +222,12 @@ export class TaskSenseEngine {
         deadlineAt: now + budgetMs,
         budgetMs,
         method: 'manual',
+        mode: this.mode,
         fallback: false,
         language,
         lastBucket: 0,
         reminderCount: 0,
+        timeUpNotified: false,
       }
       this.states.set(key, state)
     } else {
@@ -202,6 +239,7 @@ export class TaskSenseEngine {
       state.deadlineAt = state.startedAt + budgetMs
       state.language = language
       state.lastBucket = Math.floor(Math.max(0, now - state.startedAt) / intervalMs)
+      state.timeUpNotified = false
     }
 
     return buildAdjustmentMessage({
@@ -224,8 +262,11 @@ export class TaskSenseEngine {
    */
   describeBudget(key, language, now = this.now()) {
     const state = this.states.get(key)
+    const nextSeconds = this.nextBudgets.get(key)
+    const nextZh = nextSeconds === undefined ? '' : ` 下一任务预设：${formatDuration(nextSeconds)}。`
+    const nextEn = nextSeconds === undefined ? '' : ` Next task preset: ${formatDuration(nextSeconds)}.`
     if (state === undefined) {
-      return language === 'zh' ? '当前没有进行中的时间预算。' : 'No active time budget.'
+      return (language === 'zh' ? '当前没有进行中的时间预算。' : 'No active time budget.') + (language === 'zh' ? nextZh : nextEn) + ` ${this.describeMode(language)}`
     }
     const budgetSeconds = Math.max(1, Math.round(state.budgetMs / 1000))
     const remainingMs = state.deadlineAt - now
@@ -233,12 +274,55 @@ export class TaskSenseEngine {
       const usedSeconds = Math.max(0, Math.floor((now - state.startedAt) / 1000))
       const remainingSeconds = Math.ceil(remainingMs / 1000)
       return language === 'zh'
-        ? `剩余 ${formatDuration(remainingSeconds)} / 时间预算 ${formatDuration(budgetSeconds)}（已用 ${formatDuration(usedSeconds)}）。`
-        : `${formatDuration(remainingSeconds)} left of the ${formatDuration(budgetSeconds)} time budget (${formatDuration(usedSeconds)} used).`
+        ? `剩余 ${formatDuration(remainingSeconds)} / 时间预算 ${formatDuration(budgetSeconds)}（已用 ${formatDuration(usedSeconds)}）。${nextZh} ${this.describeMode(language)}`
+        : `${formatDuration(remainingSeconds)} left of the ${formatDuration(budgetSeconds)} time budget (${formatDuration(usedSeconds)} used).${nextEn} ${this.describeMode(language)}`
     }
     return language === 'zh'
-      ? `时间预算 ${formatDuration(budgetSeconds)} 已用完。`
-      : `The ${formatDuration(budgetSeconds)} time budget is used up.`
+      ? `时间预算 ${formatDuration(budgetSeconds)} 时间提示已到。${nextZh} ${this.describeMode(language)}`
+      : `The ${formatDuration(budgetSeconds)} time hint has ended.${nextEn} ${this.describeMode(language)}`
+  }
+
+  /**
+   * Human-readable mode and the aggressive-mode token-saving caveat.
+   * @param {'zh' | 'en'} language response language.
+   */
+  describeMode(language) {
+    const names = language === 'zh'
+      ? { gentle: '温和', normal: '普通', aggressive: '激进' }
+      : { gentle: 'Gentle', normal: 'Normal', aggressive: 'Aggressive' }
+    const name = names[this.mode]
+    const factor = MODE_FACTORS[this.mode].toFixed(2)
+    let text = language === 'zh'
+      ? `当前模式：${name}（时间倍率 ×${factor}）。模式只影响之后的新任务。`
+      : `Current mode: ${name} (time multiplier ×${factor}). The mode applies to new tasks.`
+    if (this.mode === 'aggressive') {
+      text += language === 'zh'
+        ? '激进模式更省 token，但时间过短时有概率被 AI 当成不合理要求而忽视，可能没有 token 优化效果。'
+        : ' Aggressive saves more tokens, but a limit that is too short may be ignored as unreasonable, so token savings are not guaranteed.'
+    }
+    return text
+  }
+
+  /**
+   * JSON-safe live timing facts for the Web control's status channel.
+   * The client computes elapsed/remaining time from these timestamps every tick.
+   * @param {string} key session id.
+   * @param {number} now current wall clock in milliseconds.
+   */
+  snapshotState(key, now = this.now()) {
+    const state = this.states.get(key)
+    const nextSeconds = this.nextBudgets.get(key)
+    return {
+      active: state !== undefined,
+      budgetMs: state === undefined ? 0 : state.budgetMs,
+      startedAt: state === undefined ? null : state.startedAt,
+      deadlineAt: state === undefined ? null : state.deadlineAt,
+      method: state === undefined ? null : state.method,
+      nextBudgetMs: nextSeconds === undefined ? null : nextSeconds * 1000,
+      mode: this.mode,
+      modeFactor: MODE_FACTORS[this.mode],
+      serverNow: now,
+    }
   }
 
   /**
@@ -251,6 +335,22 @@ export class TaskSenseEngine {
    */
   applyUiCommand(key, command, now, language) {
     if (command.action === 'status') {
+      return { kind: 'success', text: this.describeBudget(key, language, now) }
+    }
+    if (command.action === 'mode') {
+      if (!MODE_NAMES.includes(command.mode)) {
+        return { kind: 'error', text: this.describeMode(language) }
+      }
+      this.mode = command.mode
+      return { kind: 'success', text: this.describeMode(language) }
+    }
+    if (command.action === 'next' || command.action === 'next-clear') {
+      if (command.action === 'next') {
+        const seconds = Math.min(86400, Math.max(5, Math.round(command.seconds)))
+        this.nextBudgets.set(key, seconds)
+      } else {
+        this.nextBudgets.delete(key)
+      }
       return { kind: 'success', text: this.describeBudget(key, language, now) }
     }
     const existing = this.states.get(key)
@@ -293,6 +393,7 @@ export class TaskSenseEngine {
     if (key !== undefined) {
       this.states.delete(key)
       this.pending.delete(key)
+      this.nextBudgets.delete(key)
     }
   }
 
@@ -301,6 +402,7 @@ export class TaskSenseEngine {
     this.disposed = true
     this.states.clear()
     this.pending.clear()
+    this.nextBudgets.clear()
   }
 }
 

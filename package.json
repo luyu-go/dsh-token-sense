@@ -1,7 +1,7 @@
 {
   "name": "dsh-token-sense",
-  "version": "0.4.0",
-  "description": "Heuristic-first task time budgets with a Web adjustment control, opt-in API estimates, and user-adjustable countdown reminders for the main DeepSeek Harness Agent.",
+  "version": "0.6.0",
+  "description": "Task time targets with gentle/normal/aggressive saving modes, lower-frequency reminders, always-visible elapsed time, live Web controls, next-task presets, and opt-in API estimates for the main DeepSeek Harness Agent.",
   "author": "luyu-go",
   "homepage": "https://github.com/luyu-go/dsh-token-sense#readme",
   "repository": {

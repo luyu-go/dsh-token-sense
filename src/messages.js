@@ -61,16 +61,11 @@ export function formatDuration(value) {
  * @param {object} input task timing facts.
  */
 export function buildInitialMessage(input) {
-  const { language, budgetSeconds, deadlineAt, now } = input
+  const { language, budgetSeconds } = input
   const limit = formatDuration(budgetSeconds)
-  if (now >= deadlineAt) {
-    return language === 'zh'
-      ? createUserNotice(`用户要求 ${limit} 内完成，但时间已到。立即交付当前结果。`, '时间已到，立即交付')
-      : createUserNotice(`The user required this task to be finished in ${limit}, but time is up. Deliver the current result now.`, 'Time is up; deliver now')
-  }
   return language === 'zh'
-    ? createUserNotice(`用户要求：${limit} 内完成。`, `用户要求 ${limit} 内完成`)
-    : createUserNotice(`User requirement: Finish this task in ${limit}.`, `Finish in ${limit}`)
+    ? createUserNotice(`用户要求：${limit} 内完成。超时不要自行结束任务。`, `用户要求 ${limit} 内完成；超时不要自行结束任务`)
+    : createUserNotice(`User requirement: Finish this task in ${limit}. Do not end the task on timeout.`, `Finish in ${limit}; do not end on timeout`)
 }
 
 /**
@@ -84,18 +79,18 @@ export function buildCountdownMessage(input) {
   const remaining = formatDuration(remainingSeconds)
   if (remainingSeconds === 0) {
     return language === 'zh'
-      ? createUserNotice('用户要求：时间到，立即交付当前结果。', '时间到，立即交付')
-      : createUserNotice('User requirement: time is up. Deliver the current result now.', 'Time is up; deliver now')
+      ? createUserNotice('用户要求：时间已到；不要因此结束任务，继续完成。', '时间已到；继续完成，不要结束任务')
+      : createUserNotice('User requirement: Time is up. Do not end the task because of it; continue until the work is done.', 'Time is up; continue the task')
   }
   if (language === 'zh') {
     return createUserNotice(
-      urgent ? `用户要求：只剩 ${remaining}，立即收尾。` : `用户要求：还剩 ${remaining}。`,
-      urgent ? `只剩 ${remaining}，立即收尾` : `还剩 ${remaining}`,
+      urgent ? `用户要求：只剩 ${remaining}。` : `用户要求：还剩 ${remaining}。`,
+      urgent ? `只剩 ${remaining}` : `还剩 ${remaining}`,
     )
   }
   return createUserNotice(
-    urgent ? `User requirement: ${remaining} left. Wrap up now.` : `User requirement: ${remaining} left.`,
-    urgent ? `${remaining} left; wrap up` : `${remaining} left`,
+    `User requirement: ${remaining} left.`,
+    `${remaining} left`,
   )
 }
 
@@ -124,12 +119,25 @@ export function buildAdjustmentMessage(input) {
   const limit = formatDuration(budgetSeconds)
   const verbZh = action === 'extend' ? '延长' : action === 'shorten' ? '缩短' : '调整'
   const verbEn = action === 'extend' ? 'extended' : action === 'shorten' ? 'shortened' : 'set'
-  if (now >= deadlineAt) {
-    return language === 'zh'
-      ? createUserNotice(`用户已将时间要求${verbZh}为 ${limit}，时间已到。立即交付当前结果。`, `时间要求${verbZh}为 ${limit}，时间已到`)
-      : createUserNotice(`The user ${verbEn} the time requirement to ${limit}; time is up. Deliver the current result now.`, `Time requirement ${verbEn} to ${limit}; time is up`)
-  }
   return language === 'zh'
     ? createUserNotice(`用户已将时间要求${verbZh}为 ${limit}。`, `时间要求${verbZh}为 ${limit}`)
     : createUserNotice(`The user ${verbEn} the time requirement to ${limit}.`, `Time requirement ${verbEn} to ${limit}`)
+}
+
+/**
+ * Confirm or clear a preset that applies to the next new human task.
+ * The preset does not alter the current task.
+ * @param {object} input preset action and duration.
+ */
+export function buildNextTaskMessage(input) {
+  const { language, action, seconds = 0 } = input
+  if (action === 'next-clear') {
+    return language === 'zh'
+      ? createUserNotice('用户已清除下一任务的时间预设。', '下一任务时间预设已清除')
+      : createUserNotice('The user cleared the next-task time preset.', 'Next-task time preset cleared')
+  }
+  const limit = formatDuration(seconds)
+  return language === 'zh'
+    ? createUserNotice(`用户已将下一任务的时间预设为 ${limit}。`, `下一任务时间预设为 ${limit}`)
+    : createUserNotice(`The user set the next-task time preset to ${limit}.`, `Next-task time preset ${limit}`)
 }

@@ -7,6 +7,10 @@
     provider: token-sense-test
     model: mock-model
 
+- id: token-sense
+  config:
+    reminderIntervalSeconds: 5
+
 - insert:
     - id: token-sense-e2e-mock
       name: 'token-sense-e2e-mock'
