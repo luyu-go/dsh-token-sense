@@ -1160,6 +1160,12 @@ test('plugin apply: registers the time-budget command and delivers its confirmat
       }
     },
   }
+  let goalView
+  const goals = {
+    get(agent) {
+      return agent === a ? goalView : undefined
+    },
+  }
   const ctx = {
     on(event, handler) {
       handlers.set(event, handler)
@@ -1171,7 +1177,9 @@ test('plugin apply: registers the time-budget command and delivers its confirmat
       return () => {}
     },
     get(name) {
-      return name === 'commands' ? commands : undefined
+      if (name === 'commands') return commands
+      if (name === 'goals') return goals
+      return undefined
     },
     logger: { warn() {} },
   }
@@ -1180,7 +1188,7 @@ test('plugin apply: registers the time-budget command and delivers its confirmat
   assert.equal(registered.recordInput, false)
   assert.match(registered.input.hint, /extend 2m/)
 
-  const a = agent('ui-plugin')
+  var a = agent('ui-plugin')
   const preStep = handlers.get('agent/pre-step')
   const claimed = human('解释一下 JavaScript 的 Promise 是什么')
   await preStep(payload(a, [claimed]), async () => enter([claimed]))
@@ -1199,9 +1207,21 @@ test('plugin apply: registers the time-budget command and delivers its confirmat
 
   const idle = handlers.get('agent/status')
   assert.equal(typeof idle, 'function')
+  goalView = { phase: 'active', activation: 'armed' }
   idle({ agent: a, status: 'idle' })
+  const continuing = registered.handler({ agent: { id: a.id }, rawInput: 'status --lang zh' })
+  assert.match(continuing.text, /总预算 1m 10s/)
+  goalView = { phase: 'complete', activation: 'disarmed' }
+  handlers.get('goal/changed')({ agent: a })
   const finished = registered.handler({ agent: { id: a.id }, rawInput: 'status --lang zh' })
   assert.match(finished.text, /当前没有进行中的时间预算/)
+
+  const b = agent('ui-plugin-no-goal')
+  const claimedB = human('解释一下 JavaScript 的 Promise 是什么')
+  await preStep(payload(b, [claimedB]), async () => enter([claimedB]))
+  idle({ agent: b, status: 'idle' })
+  const finishedWithoutGoal = registered.handler({ agent: { id: b.id }, rawInput: 'status --lang zh' })
+  assert.match(finishedWithoutGoal.text, /当前没有进行中的时间预算/)
 
   const invalid = registered.handler({ agent: { id: a.id }, rawInput: 'extend nope --lang en' })
   assert.equal(invalid.kind, 'error')

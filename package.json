@@ -1,6 +1,6 @@
 {
   "name": "dsh-token-sense",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Task time targets with gentle/normal/aggressive saving modes, 15-second reminders, remaining/total budget display, live Web controls, next-task presets, unified plugin-page API estimate controls, and silent deadlines for the main DeepSeek Harness Agent.",
   "author": "luyu-go",
   "homepage": "https://github.com/luyu-go/dsh-token-sense#readme",

@@ -389,12 +389,34 @@ export function apply(ctx, rawConfig) {
     }
   }, { prepend: true })
 
-  // A completed turn must not keep the timer and old overrun on screen. Next
-  // task presets stay in memory; only the finished task's state and any
-  // undelivered UI confirmations are dropped when the Agent becomes idle.
+  // Keep the task alive across automatic Goal rounds: the Agent briefly becomes
+  // idle between rounds before the Goal driver queues the next one. Only clear
+  // when the Agent is idle and no active Goal is armed to continue.
+  const idleAgents = new WeakSet()
+  const hasArmedGoal = (agent) => {
+    try {
+      const goals = typeof ctx.get === 'function' ? ctx.get('goals') : undefined
+      const view = goals && typeof goals.get === 'function' ? goals.get(agent) : undefined
+      return view?.phase === 'active' && view?.activation === 'armed'
+    } catch {
+      // Goal support is optional; without it an idle Agent finishes the task.
+      return false
+    }
+  }
+  const finishWhenStopped = (agent) => {
+    if (idleAgents.has(agent) && !hasArmedGoal(agent)) engine.finishTask(agent)
+  }
   ctx.on('agent/status', ({ agent, status }) => {
-    if (status === 'idle') engine.finishTask(agent)
+    if (status === 'idle') {
+      idleAgents.add(agent)
+      finishWhenStopped(agent)
+    } else {
+      idleAgents.delete(agent)
+    }
   })
+  // Pause, completion, blocking, or clearing an already-idle Goal must remove
+  // the finished task's budget without waiting for another Agent transition.
+  ctx.on('goal/changed', ({ agent }) => finishWhenStopped(agent))
   ctx.on('agent/disposed', ({ agent }) => engine.forget(agent))
   ctx.effect(() => () => engine.clear(), 'token-sense: clear time-budget state')
 }
