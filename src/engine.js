@@ -2,7 +2,7 @@
 
 import { estimateHeuristic } from './heuristic.js'
 import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, buildNextTaskMessage, formatDuration, pickLanguage } from './messages.js'
-import { MODE_FACTORS, MODE_NAMES, normalizeMode, scaleForMode } from './modes.js'
+import { MODE_FACTORS, normalizeMode, scaleForMode } from './modes.js'
 import { parseTimeCommand } from './time-command.js'
 
 function sessionOf(agent) {
@@ -48,7 +48,6 @@ export class TaskSenseEngine {
     this.estimateTask = estimateTask
     this.now = now
     this.warn = warn
-    this.mode = normalizeMode(config.mode)
     this.states = new Map()
     this.pending = new Map()
     this.nextBudgets = new Map()
@@ -116,7 +115,7 @@ export class TaskSenseEngine {
       if (!estimate || !Number.isFinite(estimate.seconds) || estimate.seconds <= 0) {
         estimate = { ...heuristic, method: 'heuristic', fallback: true }
       }
-      const mode = this.mode
+      const mode = this.currentMode()
       const seconds = Math.round(
         estimate.method === 'preset' ? estimate.seconds : scaleForMode(estimate.seconds, mode, limits),
       )
@@ -133,7 +132,6 @@ export class TaskSenseEngine {
         language: pickLanguage(this.config.language, text),
         lastBucket: Math.floor(Math.max(0, injectedAt - now) / intervalMs),
         reminderCount: 0,
-        timeUpNotified: false,
         turn: payload.turn,
       }
       this.states.set(key, state)
@@ -151,21 +149,10 @@ export class TaskSenseEngine {
 
     const state = this.states.get(key)
     if (state === undefined) return undefined
-    // Crossing the deadline produces one explicit "keep going" notice. Later
-    // steps stay silent so the main model is never nagged with overdue reports.
-    if (now >= state.deadlineAt) {
-      if (state.timeUpNotified) return undefined
-      state.timeUpNotified = true
-      state.reminderCount++
-      return buildCountdownMessage({
-        language: state.language,
-        budgetSeconds: Math.round(state.budgetMs / 1000),
-        startedAt: state.startedAt,
-        deadlineAt: state.deadlineAt,
-        now: state.deadlineAt,
-        urgent: false,
-      })
-    }
+    // Once the deadline is reached, reminders stop completely. No overdue
+    // notice is injected, and the model is told up front not to end the task
+    // merely because the time requirement passed.
+    if (now >= state.deadlineAt) return undefined
     const intervalMs = this.config.reminderIntervalSeconds * 1000
     const bucket = Math.floor(Math.max(0, now - state.startedAt) / intervalMs)
     if (bucket <= state.lastBucket) return undefined
@@ -222,12 +209,11 @@ export class TaskSenseEngine {
         deadlineAt: now + budgetMs,
         budgetMs,
         method: 'manual',
-        mode: this.mode,
+        mode: this.currentMode(),
         fallback: false,
         language,
         lastBucket: 0,
         reminderCount: 0,
-        timeUpNotified: false,
       }
       this.states.set(key, state)
     } else {
@@ -239,7 +225,6 @@ export class TaskSenseEngine {
       state.deadlineAt = state.startedAt + budgetMs
       state.language = language
       state.lastBucket = Math.floor(Math.max(0, now - state.startedAt) / intervalMs)
-      state.timeUpNotified = false
     }
 
     return buildAdjustmentMessage({
@@ -271,15 +256,15 @@ export class TaskSenseEngine {
     const budgetSeconds = Math.max(1, Math.round(state.budgetMs / 1000))
     const remainingMs = state.deadlineAt - now
     if (remainingMs > 0) {
-      const usedSeconds = Math.max(0, Math.floor((now - state.startedAt) / 1000))
       const remainingSeconds = Math.ceil(remainingMs / 1000)
       return language === 'zh'
-        ? `剩余 ${formatDuration(remainingSeconds)} / 时间预算 ${formatDuration(budgetSeconds)}（已用 ${formatDuration(usedSeconds)}）。${nextZh} ${this.describeMode(language)}`
-        : `${formatDuration(remainingSeconds)} left of the ${formatDuration(budgetSeconds)} time budget (${formatDuration(usedSeconds)} used).${nextEn} ${this.describeMode(language)}`
+        ? `剩余 ${formatDuration(remainingSeconds)} / 总预算 ${formatDuration(budgetSeconds)}。${nextZh} ${this.describeMode(language)}`
+        : `${formatDuration(remainingSeconds)} left / ${formatDuration(budgetSeconds)} total budget.${nextEn} ${this.describeMode(language)}`
     }
+    const overrunSeconds = Math.max(1, Math.ceil(-remainingMs / 1000))
     return language === 'zh'
-      ? `时间预算 ${formatDuration(budgetSeconds)} 时间提示已到。${nextZh} ${this.describeMode(language)}`
-      : `The ${formatDuration(budgetSeconds)} time hint has ended.${nextEn} ${this.describeMode(language)}`
+      ? `已超时 ${formatDuration(overrunSeconds)} / 总预算 ${formatDuration(budgetSeconds)}。${nextZh} ${this.describeMode(language)}`
+      : `Overdue by ${formatDuration(overrunSeconds)} / ${formatDuration(budgetSeconds)} total budget.${nextEn} ${this.describeMode(language)}`
   }
 
   /**
@@ -290,12 +275,13 @@ export class TaskSenseEngine {
     const names = language === 'zh'
       ? { gentle: '温和', normal: '普通', aggressive: '激进' }
       : { gentle: 'Gentle', normal: 'Normal', aggressive: 'Aggressive' }
-    const name = names[this.mode]
-    const factor = MODE_FACTORS[this.mode].toFixed(2)
+    const mode = this.currentMode()
+    const name = names[mode]
+    const factor = MODE_FACTORS[mode].toFixed(2)
     let text = language === 'zh'
       ? `当前模式：${name}（时间倍率 ×${factor}）。模式只影响之后的新任务。`
       : `Current mode: ${name} (time multiplier ×${factor}). The mode applies to new tasks.`
-    if (this.mode === 'aggressive') {
+    if (mode === 'aggressive') {
       text += language === 'zh'
         ? '激进模式更省 token，但时间过短时有概率被 AI 当成不合理要求而忽视，可能没有 token 优化效果。'
         : ' Aggressive saves more tokens, but a limit that is too short may be ignored as unreasonable, so token savings are not guaranteed.'
@@ -319,8 +305,8 @@ export class TaskSenseEngine {
       deadlineAt: state === undefined ? null : state.deadlineAt,
       method: state === undefined ? null : state.method,
       nextBudgetMs: nextSeconds === undefined ? null : nextSeconds * 1000,
-      mode: this.mode,
-      modeFactor: MODE_FACTORS[this.mode],
+      mode: this.currentMode(),
+      modeFactor: MODE_FACTORS[this.currentMode()],
       serverNow: now,
     }
   }
@@ -336,13 +322,6 @@ export class TaskSenseEngine {
   applyUiCommand(key, command, now, language) {
     if (command.action === 'status') {
       return { kind: 'success', text: this.describeBudget(key, language, now) }
-    }
-    if (command.action === 'mode') {
-      if (!MODE_NAMES.includes(command.mode)) {
-        return { kind: 'error', text: this.describeMode(language) }
-      }
-      this.mode = command.mode
-      return { kind: 'success', text: this.describeMode(language) }
     }
     if (command.action === 'next' || command.action === 'next-clear') {
       if (command.action === 'next') {
@@ -397,6 +376,18 @@ export class TaskSenseEngine {
     }
   }
 
+  /**
+   * End the current task when its Agent goes idle. Keep the next-task preset
+   * but drop stale confirmations that were never delivered to a model step.
+   */
+  finishTask(agent) {
+    const key = sessionOf(agent)?.id
+    if (key !== undefined) {
+      this.states.delete(key)
+      this.pending.delete(key)
+    }
+  }
+
   /** Drop all timing state when the plugin unloads or reloads. */
   clear() {
     this.disposed = true
@@ -404,6 +395,16 @@ export class TaskSenseEngine {
     this.pending.clear()
     this.nextBudgets.clear()
   }
+
+  /**
+   * The selected saving mode. It is read from live configuration so changing
+   * it in DSH Settings affects the next task without reloading the plugin.
+   * @returns {'gentle' | 'normal' | 'aggressive'}
+   */
+  currentMode() {
+    return normalizeMode(this.config.mode)
+  }
+
 }
 
 export { attachmentCounts, isHumanMessage, isSubagent, sessionOf, textOf }

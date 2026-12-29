@@ -1,8 +1,6 @@
 /** Parsing shared by the UI-facing Host command and its tests. */
 
 import { parseTimeDuration } from './time-command.js'
-import { MODE_NAMES } from './modes.js'
-
 const ACTIONS = new Set(['set', 'extend', 'shorten'])
 
 /**
@@ -41,12 +39,6 @@ export function parseBudgetControl(value) {
       ? { action: 'next-clear', language }
       : { action: 'invalid', reason: 'syntax', language }
   }
-  if (action === 'mode') {
-    const mode = tokens[1]?.toLowerCase()
-    return tokens.length === 2 && MODE_NAMES.includes(mode)
-      ? { action: 'mode', mode, language }
-      : { action: 'invalid', reason: 'syntax', language }
-  }
   if (ACTIONS.has(action)) {
     const seconds = parseTimeDuration(tokens.slice(1).join(' '))
     return seconds === undefined
@@ -64,7 +56,7 @@ export function parseBudgetControl(value) {
  * @param {'zh' | 'en'} language response language.
  */
 export function usageText(language) {
-  const usage = '/time-budget [5m | extend 2m | shorten 1m | next 3m | next-clear | mode gentle|normal|aggressive | clear | status]'
+  const usage = '/time-budget [5m | extend 2m | shorten 1m | next 3m | next-clear | clear | status]'
   return language === 'zh' ? `用法：${usage}` : `Usage: ${usage}`
 }
 

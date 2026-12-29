@@ -2,30 +2,30 @@
 
 **English quick guide** — 中文完整说明见下方。
 
-Token Sense gives the main DSH Agent a wall-clock budget for each new human task. By default it uses zero-token local heuristics: no extra model call and no API cost. Before the first model call it injects one plain user-role requirement such as `用户要求：15s 内完成。超时不要自行结束任务。`, with no `<system-reminder>` wrapper and no plugin prefix; provenance remains in the message source metadata. Each later model step may receive one short countdown once a new 15-second bucket has been crossed (configurable). When the deadline passes, it sends one final notice telling the model to continue instead of ending because of the timeout, then stays silent. Budgets are scope targets rather than hard cutoffs, so an Agent keeps working until the requested result is actually complete. Three time-saving modes scale automatic estimates: **gentle** ×1.40, **normal** ×1.00 (default), and **aggressive** ×0.60. Aggressive saves the most tokens but a very short limit may be ignored by the model as unreasonable, so savings are not guaranteed. The mode applies to future automatic estimates; presets and manual adjustments stay exact. API estimation is explicit opt-in: it receives recent conversation plus bounded tool-call/tool-result context, and its answer is authoritative by default rather than being capped by the local heuristic (the selected mode then scales it). In heuristic mode, pure explanations, knowledge questions, and short poems/jokes keep a fixed 10-second local box, while multi-step, large-scope, integration, and verification work scales up. In the Web/Desktop client, a **Time budget** button below the composer continuously shows `Used X · Budget Y · mode` for the active task and ticks automatically. Clicking opens an anchored panel with live elapsed/budget/remaining time, a mode selector with the aggressive-mode warning, +1/+5/−1 minute, side-by-side minute and second inputs to set the current task, and a separate preset for the next new task; there is no clear-limit control in the panel. The pane talks directly to the Host `/time-budget` command, so it creates no chat message. The user can also change the current budget with standalone commands such as `time budget: 5m`, `extend: 2m`, `shorten: 1m`, `mode aggressive`, or `clear budget`. It never interrupts the Agent or blocks tools.
+Token Sense gives the main DSH Agent a wall-clock budget for each new human task. By default it uses zero-token local heuristics: no extra model call and no API cost. Before the first model call it injects one plain user-role requirement such as `用户要求：15s 内完成。超时不要自行结束任务。`, with no `<system-reminder>` wrapper and no plugin prefix; provenance remains in the message source metadata. Each later model step may receive one short countdown once a new 15-second bucket has been crossed (configurable). When the deadline passes, it stops reminding and injects nothing further; the initial requirement already tells the model not to end the task merely because time ran out. Budgets are scope targets rather than hard cutoffs, so an Agent keeps working until the requested result is actually complete. Three time-saving modes scale automatic estimates: **gentle** ×1.40, **normal** ×1.00 (default), and **aggressive** ×0.60. Aggressive saves the most tokens but a very short limit may be ignored by the model as unreasonable, so savings are not guaranteed. The mode applies to future automatic estimates; presets and manual adjustments stay exact. API estimation is explicit opt-in: it receives recent conversation plus bounded tool-call/tool-result context, and its answer is authoritative by default rather than being capped by the local heuristic (the selected mode then scales it). In heuristic mode, pure explanations, knowledge questions, and short poems/jokes keep a fixed 10-second local box; a bounded wording/style edit gets a 25-second box unless it escalates to multi-file work, integration, or verification; multi-step, large-scope, integration, and verification work scales up. In the Web/Desktop client, a **Time budget** button below the composer continuously shows `Used X · Budget Y · mode` for the active task and ticks automatically. Clicking opens an anchored panel with live elapsed/budget/remaining time, +1/+5/−1 minute, side-by-side minute and second inputs to set the current task, and a separate preset for the next new task; there is no clear-limit control in the panel. Mode, API estimation, and advanced API cost controls are edited together on the plugin page under **Token Sense** and saved immediately. The pane talks directly to the Host `/time-budget` command, so it creates no chat message. The user can also change the current budget with standalone commands such as `time budget: 5m`, `extend: 2m`, `shorten: 1m`, or `clear budget`. It never interrupts the Agent or blocks tools.
 
 - **Install:** install `dsh-token-sense` from npm (for example **Plugins** > **Add plugin**, or `dsh plugin --profile <profile> add dsh-token-sense`) and enable the `token-sense` row. You can also add this directory as a local bundle. Source and issues: [luyu-go/dsh-token-sense](https://github.com/luyu-go/dsh-token-sense).
-- **Configure:** edit `token-sense` in the bundle's `cordis.patch.yml`, or add a profile-level override `- id: token-sense` with a `config:` mapping. The default is `estimator: heuristic`. Automatic budgets are deliberately tight: 10s–15min by default. Enabling API estimation makes the model estimate authoritative by default (`apiMaxHeuristicMultiple` defaults to `0`, no cap; a value from 1 to 10 adds an optional heuristic-relative safety cap). To enable API estimation, set `estimator: api`; choose an existing model for **Token Sense estimation** under the plugin's settings page, or set both `apiProvider` and `apiModel` in config. With neither configured it uses the current conversation model, and failures fall back to heuristics. The table in the Chinese section lists every field; the defaults match `src/config.js`.
+- **Configure:** open the plugin's **Token Sense** configuration page to change the live mode, estimator, and the collapsed advanced API cost limits (timeout, max output tokens, context messages, optional heuristic cap). Those form edits are saved by DSH and take effect on the next task. Ordinary fields such as `reminderIntervalSeconds`, `language`, `minSeconds`, `maxSeconds`, and `includeSubagents` remain in `cordis.patch.yml` or a profile-level `- id: token-sense` override. The default is `estimator: heuristic`. Automatic budgets are deliberately tight: 5s–15min by default. Enabling API estimation makes the model estimate authoritative by default (`apiMaxHeuristicMultiple` defaults to `0`, no cap; a value from 1 to 10 adds an optional heuristic-relative safety cap). To choose the API route, pick an existing model for **Token Sense estimation** on that same plugin page (for example the configured free GLM model); leaving the picker unset uses the current conversation model. Failures fall back to heuristics. The table in the Chinese section lists every field; the defaults match `src/config.js` and the exported `Config` schema.
 - **Cost and privacy:** the default heuristic mode sends no data anywhere and makes no API call. When API estimation is enabled, it sends the current task (up to 6,000 characters), attachment counts, and up to 12 recent conversation entries, including bounded tool-call names/arguments and truncated tool-result previews, through the selected DSH model route. Each reminder is stored in session history and increases later input tokens, so net token savings are not guaranteed. Use a larger `reminderIntervalSeconds` to reduce reminder overhead, or keep API mode off if tool context must not leave the machine.
 - **Timing:** reminders appear only when the Agent next enters a model step; an idle Agent is never woken. A long tool call yields one current countdown on the next step, not a backlog. The budget counts wall time, including estimation wait (only in API mode), tool execution, and pauses within the task. Only real `source.kind: user` messages start a task; pure greetings, acknowledgements, and empty messages are ignored without an API call; subagents are skipped by default. Budget-adjustment commands change the current task instead of starting a new one.
-- **Limits:** estimates can be wrong; there is no hard cutoff; state is in memory and is lost when the plugin unloads or reloads; old reminders remain in history. Tested against DSH `0.4.0-rc.1` (`engines.dsh: ^0.4.0-rc.1`); no additional npm dependencies or build step.
+- **Limits:** estimates can be wrong; there is no hard cutoff; timing state and the next-task preset are in memory and are lost when the plugin unloads or reloads; old reminders remain in history. Tested against DSH `0.4.0-rc.1`; `engines.dsh` is `>=0.2.0-0 <0.5.0`, so 0.2.x–0.4.x are accepted and optional newer surfaces degrade safely when absent. The custom plugin-page form needs a DSH version that provides the plugin configuration slot. The package adds only `@deepseek-ai/schemastery` (normally already present in DSH) and no build step.
 
 ---
 
 # Token Sense 时间预算插件
 
-给 DeepSeek Harness 的主 Agent 一个“任务时间预算”：每个新的用户任务开始时，插件给出时间框，在第一次模型调用前只注入一条普通用户消息，例如 `用户要求：15s 内完成。超时不要自行结束任务。`；之后默认每跨过 15 秒，在下一次模型调用前追加一条很短的剩余时间提醒（可配置为 5 秒等更紧刻度）。到点时会提醒一次“继续完成，不要因此结束任务”，之后停止提醒，不再向主模型追发“已超时”结果。它用于节省 token 和约束范围，不会让 Agent 因时间到而结束任务。新增 **温和 / 普通 / 激进** 三种时间节省模式，默认普通；自动估算按模式缩短或放宽时间。
+给 DeepSeek Harness 的主 Agent 一个“任务时间预算”：每个新的用户任务开始时，插件给出时间框，在第一次模型调用前只注入一条普通用户消息，例如 `用户要求：15s 内完成。超时不要自行结束任务。`；之后默认每跨过 15 秒，在下一次模型调用前追加一条很短的剩余时间提醒（可配置为 5 秒等更紧刻度）。到点后**停止提醒，不再发送任何“时间已到”或超时消息**；首次要求已经明确不要因为超时结束任务。它用于节省 token 和约束范围，不会让 Agent 因时间到而结束任务。**温和 / 普通 / 激进** 三种时间节省模式默认普通，自动估算按模式缩短或放宽时间；模式和 API 估算设置统一位于 **插件页 → Token Sense**；模型沿用现有的 Token Sense estimation 选择（例如免费的 GLM）。
 
 > 这只是模型可见的时间管理提示，**不会中止 Agent、禁用工具或强制结束回合**。是否遵守预算仍由模型决定。
 
 ## 行为
 
 1. 当一次进入步骤的已认领消息里有真实用户消息（`role: user` 且 `source.kind: user`）时，插件把它视为新任务并开始计时，之前的任务状态被替换。纯问候/致谢（如“你好”“谢谢”）或空消息会清除旧预算但不启动新预算，也不发起 API 估算。
-2. 默认使用零额外 token 的本地启发式，不发起 API 请求。只有显式设置 `estimator: api` 时才调用一次 DSH 模型（模型选择见下文）；启用后，包括纯解释、知识问答、短诗词在内的每个新用户任务都会交给模型估算，不再被强制锁在本地 10 秒档。估算模型会收到最近对话以及工具调用/结果的截断摘要，失败、超时或没有可用路由时自动回退启发式。自动预算限制在 `minSeconds`–`maxSeconds`（默认 5 秒–15 分钟），按当前模式缩放后取整到 5 秒。`apiMaxHeuristicMultiple` 默认 `0`，表示 API 结果不受本地启发式封顶；设为 1–10 时才启用可选的安全上限。用户手动调整的范围是 5 秒–24 小时。
+2. 默认使用零额外 token 的本地启发式，不发起 API 请求。只有显式设置 `estimator: api` 时才调用一次 DSH 模型（模型选择见下文）；启用后，包括纯解释、知识问答、短诗词在内的每个新用户任务都会交给模型估算，不再被强制锁在本地 10 秒档。估算模型会收到最近对话以及工具调用/结果的截断摘要，失败、超时或没有可用路由时自动回退启发式。自动预算限制在 `minSeconds`–`maxSeconds`（默认 5 秒–15 分钟），按当前模式缩放后取整到 5 秒。`apiMaxHeuristicMultiple` 默认 `0`，表示 API 结果不受本地启发式封顶；设为 1–10 时才启用可选的安全上限。用户手动调整的范围是 5 秒–24 小时。`estimator`、`apiTimeoutMs`、`apiMaxOutputTokens`、`apiContextMessages`、`apiMaxHeuristicMultiple` 和 `mode` 可在 **插件页 → Token Sense** 中实时修改，保存后下一个任务生效。
 3. 首次注入的消息 `role: user`，正文是时间要求加一句边界：`用户要求：15s 内完成。超时不要自行结束任务。` 或 `User requirement: Finish this task in 15s. Do not end the task on timeout.`。不使用 `<system-reminder>` 包装，不带 `[token-sense]` 前缀，也不写截止时间、已用/剩余时间、估算来源、提醒节奏或一长段收尾规则；来源仍保留在消息的 `source` 元数据中供界面与审计使用。正常提前完成当然可以，超时本身不是结束任务的理由。
-4. 之后每次 `agent/pre-step`，只要距任务开始已跨过一个 5 秒刻度且尚未到截止时间，就再追加一条短提醒，例如 `用户要求：还剩 10s。`。一个模型步骤最多一条：即使一次工具调用跨过多个 5 秒刻度，也只告知**当前**剩余时间，不积压旧提醒。
-5. 剩余不足 `min(30 秒, max(10 秒, 预算 × 20%))` 时，提醒只写 `用户要求：只剩 5s。`，不要求收尾。首次跨过截止时间时只提醒一次 `用户要求：时间已到；不要因此结束任务，继续完成。`，之后**停止追加任何提醒**，也不会向主模型发送“已超时 X 秒”。
-6. 不创建定时器、不唤醒空闲 Agent。提醒只在 Agent 自己下一次进入模型步骤时出现，因此“每 5 秒”是“每跨过一个 5 秒刻度后的下一次模型调用”，不是后台每 5 秒主动发起一次回复。
+4. 之后每次 `agent/pre-step`，只要距任务开始已跨过一个提醒间隔（默认 15 秒；E2E 补丁用 5 秒观察效果）且尚未到截止时间，就再追加一条短提醒，例如 `用户要求：还剩 10s。`。一个模型步骤最多一条：即使一次工具调用跨过多个间隔，也只告知**当前**剩余时间，不积压旧提醒。
+5. 剩余不足 `min(30 秒, max(10 秒, 预算 × 20%))` 时，提醒只写 `用户要求：只剩 5s。`，不要求收尾。到截止时间后**停止追加任何提醒**，不发送“时间已到”或“已超时”消息；模型只从首次要求中的“超时不要自行结束任务”得知边界。若同一模型步骤同时有调时间确认和倒计时，两者会合并成一条用户消息。
+6. 不创建定时器、不唤醒空闲 Agent。提醒只在 Agent 自己下一次进入模型步骤时出现，因此“每 15 秒”是“每跨过一个提醒刻度后的下一次模型调用”，不是后台每 15 秒主动发起一次回复。
 
 以下情况不会开始新预算：
 
@@ -33,7 +33,7 @@ Token Sense gives the main DSH Agent a wall-clock budget for each new human task
 - 子 Agent 会话，默认由 `includeSubagents: false` 跳过；这些会话通常已有父 Agent 的预算约束。
 - 被拒绝的步骤、已取消的步骤。
 
-同一用户任务即使跨多个自动续跑回合，仍按同一个截止时间计时；出现下一条真实用户消息时才会重新估算。插件被卸载或重载时内存中的计时状态会清空，已有预算消息仍留在会话历史中，下一个新的用户任务会重新开始。用户的时间调整指令会修改当前预算，而不会开启新任务。
+同一任务运行期间，多个步骤共用一个截止时间；Agent 回到空闲、任务结束后，插件立即结束当前计时并从界面移除，不会把超时状态一直挂着。下一条真实用户消息会重新估算；下一任务预设仍保留。插件被卸载或重载时内存中的计时状态会清空，已有预算消息仍留在会话历史中。用户的时间调整指令会修改当前预算，而不会开启新任务。
 
 ### 时间节省模式
 
@@ -44,12 +44,12 @@ Token Sense gives the main DSH Agent a wall-clock budget for each new human task
 | `aggressive` 激进 | ×0.60 | 时间少 40% | 更省 token；但时间过短时有概率被 AI 当成不合理要求而忽视，可能反而没有 token 优化效果。 |
 
 - 模式只缩放**之后的新自动估算**（启发式和 API 都适用）；当前任务、用户手动设置的时间、下一任务预设都不会被缩放。
-- 可以在 Web 面板直接点选，或发送 `/time-budget mode gentle|normal|aggressive`。聚合命令运行时切换只在内存中保存，插件重载或 DSH 重启后回到配置值；要固定默认模式，请在 profile 的 `token-sense` 配置中写 `mode`。
+- 在 **插件页 → Token Sense** 中切换，保存后立即写入配置并作用于下一个任务；不再提供 Web 面板模式按钮或 `/time-budget mode` 命令。要给出新的默认值，也可以在 profile 的 `token-sense` 配置中写 `mode`。
 - 默认提醒间隔从 5 秒提高到 15 秒，长任务产生的倒计时消息减少约三分之二，进一步降低会话历史 token；需要更紧的节奏可配置 `reminderIntervalSeconds`。
 
 ## 用户调整时间
 
-用户可以直接单独发送一条调整指令，插件在下一步前立即修改当前预算，不重新估算、不发起 API 请求。主 AI 会在下一次模型调用中收到一条确认消息，后续提醒按新截止时间计算。Web/Desktop 客户端还在输入框下方提供“时间预算”按钮，可以点按操作。
+用户可以直接单独发送一条调整指令，插件在下一步前立即修改当前预算，不重新估算、不发起 API 请求。主 AI 会在下一次模型调用中收到一条确认消息，后续提醒按新截止时间计算；如果确认和倒计时落在同一步，会合并为一条消息。Web/Desktop 客户端还在输入框下方提供“时间预算”按钮，可以点按操作。
 
 | 用户消息 | 效果 |
 |---|---|
@@ -66,15 +66,15 @@ Token Sense gives the main DSH Agent a wall-clock budget for each new human task
 
 ### Web / Desktop 按钮
 
-- 在 **Web / Desktop 客户端**，输入框下方带时钟图标的胶囊按钮会持续显示当前任务的 `用时 X · 预算 Y`，并在本地自动计时；没有进行中的预算但设置了下一任务预设时显示 `下一任务 X`，否则显示 **时间预算 / Time budget**。**只打开面板不会执行命令或写入会话记录。**
+- 在 **Web / Desktop 客户端**，输入框下方带时钟图标的胶囊按钮会显示当前任务的 `剩余 X / 总预算 Y`；到截止时间仍未完成时显示 `已超时 X / 总预算 Y`。Agent 空闲、任务结束后胶囊按钮恢复为无当前预算，不会继续计时。没有进行中的预算但设置了下一任务预设时显示 `下一任务 X`，否则显示 **时间预算 / Time budget**。**只打开面板不会执行命令或写入会话记录。**
 - 面板是锚定在按钮上方的固定浮层（挂载到 `document.body`），不会撑高宿主底部单行 dock 或挤压相邻统计项，也不会改写其他区域的 DOM。
-- 面板内的当前预算、已用时间、剩余时间和下一任务预设会自动同步，不需要点击“查看”按钮：Host 通过只读的 Remote 状态通道返回精确时间戳，客户端每 250 毫秒本地刷新一次，并每秒向 Host 校准一次。
-- 模式区有 **温和 / 普通 / 激进** 三个按钮，当前模式高亮；选择后只影响之后的新任务。激进模式下方会明确提示：时间过短时有概率被 AI 当成不合理要求而忽视，可能反而没有 token 优化效果。
+- 面板内的剩余时间、总预算、超时时间和下一任务预设会自动同步，不需要点击“查看”按钮：Host 通过只读的 Remote 状态通道返回精确时间戳，客户端每 250 毫秒本地刷新一次，并每秒向 Host 校准一次。
+- 面板只显示当前模式，不能再在这里切换。请到 **插件页 → Token Sense** 修改模式和 API 成本设置；当前模式为激进时会显示“时间过短时有概率被 AI 当成不合理要求而忽视，可能反而没有 token 优化效果”的风险提示。
 - 快捷按钮：`+1 分钟`、`+5 分钟`、`-1 分钟`。设置区把时间拆成并排的“分”和“秒”两个输入框，点击 **设置** 会修改当前任务；另一组输入框和 **设为下一任务** 只预设下一次新任务的时间，不影响当前任务。没有“取消限制”按钮。
 - 当前任务没有预算时，`+/-` 会报错，**设置** 会新建一个手动预算；下一任务预设可在任何时刻设置或覆盖，并在下一次新的真实用户任务开始时生效，同时被消耗。
 - 按钮调用 Host 的直连 `/time-budget` 命令，不发送聊天消息、不触发模型回复。每次实际调整会留下一条紧凑的命令结果记录（不是模型消息）；调整当前预算成功后，下一次模型调用仍会收到确认通知。下一任务预设不会额外向模型发送确认。
 - 键盘与焦点：打开后焦点进入面板，`Esc` 或关闭按钮会回到时间预算触发按钮；操作期间按钮保持可聚焦并用禁用样式提示，避免焦点丢失。
-- 同一能力也暴露为斜杠命令 `/time-budget [5m | extend 2m | shorten 1m | next 3m | next-clear | mode gentle|normal|aggressive | clear | status]`；面板会自动附加 `--lang zh|en`，让状态与确认跟随当前界面语言。
+- 同一能力也暴露为斜杠命令 `/time-budget [5m | extend 2m | shorten 1m | next 3m | next-clear | clear | status]`；面板会自动附加 `--lang zh|en`，让状态与确认跟随当前界面语言。模式不再由这个命令修改。
 - 从旧版本升级后，如按钮没有立刻出现，在 **Plugins** 中重新启用本插件或刷新页面，让新的客户端入口加载。Web 按钮只在具有 Web 客户端的运行中出现；CLI/headless 仍使用文字指令。
 
 ## 估算方式
@@ -82,7 +82,7 @@ Token Sense gives the main DSH Agent a wall-clock budget for each new human task
 ### API 估算（可选，默认关闭）
 
 - 在配置中把 `estimator` 设为 `"api"` 后，通过 DSH 的 `ctx.llm` 调用一次辅助模型请求，不经过主 Agent 的 turn/step，也不会把估算结果写回对话。`estimator: "heuristic"`（默认）时完全不会调用 LLM。
-- **模型选择优先级**：① 配置中的 `apiProvider` + `apiModel`（必须同时填写）；② DSH 插件的 **Token Sense** 设置页中为 **Token Sense estimation / Token Sense 时间估算** 选择的已有模型（由 DSH 的辅助模型选择器提供，可跟随当前会话模型、共享辅助模型或固定一个已有模型）；③ 未选择时默认跟随当前会话的 `provider` / `model`。模型选择器传递的推理强度设置会通过 `prepareCall` 应用；插件不读取或保存 API 密钥。
+- **模型选择优先级**：① 配置中的 `apiProvider` + `apiModel`（必须同时填写）；② DSH 插件的 **Token Sense** 插件页中为 **Token Sense estimation / Token Sense 时间估算** 选择的已有模型（由 DSH 的辅助模型选择器提供，可跟随当前会话模型、共享辅助模型或固定一个已有模型）；③ 未选择时默认跟随当前会话的 `provider` / `model`。模型选择器传递的推理强度设置会通过 `prepareCall` 应用；插件不读取或保存 API 密钥。
 - 本 bundle 会额外插入 `auxiliary-model-token-sense-estimate` 行来提供上述模型选择控件。若运行组合没有辅助模型服务，插件仍可工作，API 模式会使用显式配置或当前会话模型；没有可用路由时回退启发式。
 - 输入包括：当前用户任务（最多 6000 字符）、本地启发式秒数、附件数量（图片/文件），以及最多 `apiContextMessages` 条最近对话（默认 12 条）：真实用户消息、助手文本、助手发起的 `tool-call` 名称与截断参数（单条最多 240 字符）、工具结果的截断预览（单条最多 400 字符，带工具名与错误标记）。这些工具摘要只用于本次估算请求，不会写入会话。仍然不发送助手的推理内容（`reasoning`）。
 - 请求设置 `purpose: token-sense-estimate`、`maxTokens` 上限（默认 512），总超时默认 8000 毫秒。要求模型只返回一个 JSON：`{"seconds": 整数, "confidence": "low|medium|high", "reason": "一句话"}`。
@@ -97,7 +97,7 @@ Token Sense gives the main DSH Agent a wall-clock budget for each new human task
 - **直接回答类固定 10 秒**：没有附件、没有文件名、少于 3 个列表项、不超过 300 字符，且没有多步/大范围信号时，简单解释、知识问答、翻译/总结/润色，以及短诗词、对联、文案、祝福语、笑话、故事等一次成稿的请求，直接给 10 秒（`explain` 或 `answer`）。这是范围约束，不要求模型正好 10 秒完成。若包含函数、变量、代码、文件、报错、数据库等实际技术排查对象，则不会走这个 10 秒档。
 - **明确“只回答、不操作”的提问也固定 10 秒**：例如“回答，不进行操作，有没有使用插件 github cli 优化 token，同时，为什么 npm 没有自述”虽然包含插件、token、npm 等技术词和“同时”并列问句，但因用户明确要求只回答、不操作，仍按一次直接回答处理。
 - **评价/质疑类问题按直接回答处理**：例如“你这 15s 的插件预算你不觉得太紧了吗，辅助模型没有上下文做个蛋”会命中“不觉得……太……吗”的评价问句，固定 10 秒；不会再因为口语“做个蛋”被误判成开发任务。若同一句还明确要求动手（例如“你觉得合理吗？帮我实现这个功能”），则不会走直接回答档。开发类别只把“做个/写个 + 插件/脚本/程序/功能……”等带具体产物的说法算作任务，不再把“做个蛋”这类口语当成开发。
-- 任务类型基线：无明确类别的普通小任务（例如“弄个图标，npm token 也搞好了”）为 **30 秒**；小改（错别字、重命名、格式化、单文件小修）最多 15 秒；解释带代码/文件对象的技术问题为 30 秒；简单添加/配置（如添加一个模型或选项）最多 25 秒；修复/调试约 45 秒；测试约 25 秒；文档约 15 秒；调研/分析约 60 秒；优化约 60 秒；运维/发布约 30 秒；代码审查约 30 秒；插件/功能开发约 120 秒；重构/迁移约 150 秒。含多个类别时，其余类别各按基线的 25% 叠加（上限 180 秒）。简单添加如果包含数据库、认证、流式、并发、缓存、持久化、前端/后端等复杂集成信号，会回到对应的大类估算。
+- 任务类型基线：无明确类别的普通小任务（例如“弄个图标，npm token 也搞好了”）为 **30 秒**；小改（错别字、重命名、格式化、单文件小修）最多 15 秒；**有界文案/样式修改**（同时出现“修改/调整/换”等动作和文案、文字、标题、样式、颜色、按钮、间距、提示、注释等小表面，且不是多文件、集成、验证或完整功能）归为 `edit`，基础 **25 秒**，不再因“修改”一词直接落到 120 秒开发档；一旦明确多文件、接口/数据库/UI 集成、测试、验证或完整功能，就按原大类升级。解释带代码/文件对象的技术问题为 30 秒；简单添加/配置（如添加一个模型或选项）最多 25 秒；修复/调试约 45 秒；测试约 25 秒；文档约 15 秒；调研/分析约 60 秒；优化约 60 秒；运维/发布约 30 秒；代码审查约 30 秒；插件/功能开发约 120 秒；重构/迁移约 150 秒。含多个类别时，其余类别各按基线的 25% 叠加（上限 180 秒）。简单添加如果包含数据库、认证、流式、并发、缓存、持久化、前端/后端等复杂集成信号，会回到对应的大类估算。
 - 文本长度、编号/项目列表数量、明确提到的文件名数量、图片/文件附件、代码块。
 - 多步连接词、大范围词（全部/整个/批量/端到端等）、集成复杂度（插件、API、数据库、流式、缓存、持久化、UI、CLI 等）、验证要求、详尽程度、不确定性与“简单/快速”等缩小范围词。多类别、多步骤、大范围、集成、验证与详尽要求按复杂程度叠乘，长列表、多文件、多代码块和附件也增加工作量；复杂任务会获得明显更多时间，最高 15 分钟。
 - 历史回合数**不会**直接增加启发式预算：本地估算只看当前请求；需要历史上下文时，启用 API 模式让估算模型结合最近对话判断剩余工作。
@@ -106,7 +106,7 @@ Token Sense gives the main DSH Agent a wall-clock budget for each new human task
 
 ## 配置
 
-`token-sense` 行本身没有导出表单 schema，估算器、提醒间隔等配置仍通过补丁文件编辑；API 估算的模型则有 DSH 辅助模型提供的选择控件。bundle 默认值在包的 [`cordis.patch.yml`](cordis.patch.yml)。当前 `desktop` profile 把本安装链接到工作区；常规包安装的位置是 `<profile>/node_modules/dsh-token-sense`。直接修改包内补丁只适合本地链接安装，普通安装更新或重装时可能被覆盖。
+插件现在导出 `Config` schema（`index.js`）。其中 `mode` 与 API 估算成本字段标记为 `.volatile()`，可在 **插件页 → Token Sense** 配置区实时编辑并立即保存；其余字段（`reminderIntervalSeconds`、`language`、`minSeconds`、`maxSeconds`、`includeSubagents`）仍在补丁文件中配置。模型继续使用同一插件页上的 DSH 辅助模型选择控件（**Token Sense estimation**）。bundle 默认值在包的 [`cordis.patch.yml`](cordis.patch.yml)。当前 `desktop` profile 把本安装链接到工作区；常规包安装的位置是 `<profile>/node_modules/dsh-token-sense`。直接修改包内补丁只适合本地链接安装，普通安装更新或重装时可能被覆盖。
 
 推荐在 **profile 的用户补丁**（`$DSH_HOME/profiles/<profile>/cordis.patch.yml`）末尾覆盖 `token-sense` 行。匹配覆盖会整体替换该行的 `config`；省略的字段回落到 [src/config.js](src/config.js) 的代码默认值（与本包默认值相同）。下面是更省 token 的实用组合（零额外模型请求、30 秒刻度）：
 
@@ -125,13 +125,13 @@ Token Sense gives the main DSH Agent a wall-clock budget for each new human task
 - id: token-sense
   config:
     estimator: api
-    # 留空时使用插件设置页中选择的 Token Sense 模型；未选择时跟随当前会话模型。
+    # 留空时使用插件页中选择的 Token Sense 模型；未选择时跟随当前会话模型。
     # 也可同时填写 apiProvider 和 apiModel 固定一条已有模型路由。
     apiProvider: ''
     apiModel: ''
 ```
 
-随后在 DSH 的 **Plugins → Token Sense → Settings / 设置** 中为 **Token Sense estimation / Token Sense 时间估算** 选择已有模型（选项由 DSH 辅助模型设置提供）。不需要单独填写 API 密钥。
+随后在 DSH 的 **插件页 → Token Sense** 中设置 API 估算方式（启发式 / API），需要时展开“API 成本高级设置”调整超时、最大输出 token、附带上下文条数和可选封顶倍数；这些都即时保存。模型继续使用同一插件页上的 **Token Sense estimation / Token Sense 时间估算** 选择已有模型（例如免费的 GLM；选项由 DSH 辅助模型设置提供），不需要再填 Provider/Model，也不需要单独填写 API 密钥。
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
@@ -139,7 +139,7 @@ Token Sense gives the main DSH Agent a wall-clock budget for each new human task
 | `mode` | `"normal"` | 时间节省模式：`"gentle"`（×1.40）、`"normal"`（×1.00，默认）、`"aggressive"`（×0.60）。只缩放自动估算；手动/预设时间不变。激进模式可能因时间过短被 AI 忽视。 |
 | `reminderIntervalSeconds` | `15` | 倒计时提醒的秒数刻度，整数 1–3600，默认已提高到 15 秒以节省提醒 token。每个模型步骤最多一条。 |
 | `language` | `"auto"` | 提醒语言：`"auto"` 按当前任务文本是否含中日韩字符选择中文，否则英文；也可固定 `"zh"` 或 `"en"`。 |
-| `apiProvider` | `""` | API 估算固定路由的 provider；必须与 `apiModel` 同时填写，只填一个会报配置错误。两者都为空时使用插件设置页中选择的模型（默认跟随当前会话模型）。 |
+| `apiProvider` | `""` | API 估算固定路由的 provider；必须与 `apiModel` 同时填写，只填一个会报配置错误。两者都为空时使用插件页中选择的模型（默认跟随当前会话模型）；通常只需使用页面上的模型选择器。 |
 | `apiModel` | `""` | API 估算固定路由的模型 ID；必须与 `apiProvider` 同时填写。 |
 | `apiTimeoutMs` | `8000` | 辅助估算的总超时，整数 500–60000。超时计入任务已用时间并回退启发式。 |
 | `apiMaxOutputTokens` | `512` | 辅助估算的输出 token 上限，64–2048。 |
@@ -153,14 +153,14 @@ Token Sense gives the main DSH Agent a wall-clock budget for each new human task
 
 ## 成本、缓存与限制
 
-- **每条提醒都会进入持久会话历史。** 它是用户角色、带 `kind: token-sense` 与 `form: notice` 的 sourced 消息。默认 15 秒节奏比旧的 5 秒节奏减少约三分之二的倒计时消息；更紧的 5 秒节奏在长任务下仍会累积输入 token，直到压缩移除旧消息。首次跨过截止时间时只发一次“继续完成”提醒，之后停止，不会追加带有超时秒数的报告。默认启发式与较低的提醒频率都能减少开销；激进模式进一步缩短时间，但不保证 token 优化效果。
+- **每条提醒都会进入持久会话历史。** 它是用户角色、带 `kind: token-sense` 与 `form: notice` 的 sourced 消息。默认 15 秒节奏比旧的 5 秒节奏减少约三分之二的倒计时消息；更紧的 5 秒节奏在长任务下仍会累积输入 token，直到压缩移除旧消息。到截止时间后完全停止提醒，不发送超时消息；同一步的调时间确认和倒计时会合并为一条。默认启发式、较低的提醒频率、插件页高级设置里的 API 上下文/输出限制都能减少开销；激进模式进一步缩短时间，但不保证 token 优化效果。
 - 提醒追加在当前请求尾部，不重写已有的历史前缀，因此不会让此前的提示缓存整体失效。动态时间只出现在新追加的消息里。
 - 倒计时只在模型步骤边界采样：如果上一步耗时 40 秒，下一次只会看到当前剩余时间，而不会收到多条补发提醒。模型在这一步内继续运行多久，插件无法在中途改写该请求。
-- 预算是墙钟时间：包含 API 估算等待（仅 API 模式，最多超时时间）以及模型/工具执行时间。等待用户授权等阻塞时间在当前步之后仍会计入同一个任务；下一次真实用户消息会重新开始。不同自动续跑回合之间也会按墙钟延续。
+- 预算是墙钟时间：包含 API 估算等待（仅 API 模式，最多超时时间）以及模型/工具执行时间。等待用户授权等阻塞时间在当前步之后仍会计入同一个任务；下一次真实用户消息会重新开始。Agent 空闲后预算结束，界面不会保留已完成任务的时间或超时提示。
 - 估算无法保证准确：API 估算也只是一次主观预测，启发式只是经验公式。插件不校准历史误差，不保存统计，也不跨重启恢复状态。
 - 不强制止损：到点不会中断模型或阻止工具调用。需要硬限制时，应另行使用工具超时、Goal/预算策略或人工停止。
 - 多实例/重载：每个插件实例各自保存计时状态；重载后旧状态丢弃，新任务重新开始。同一会话同时只保留一个预算状态。
-- 兼容性：针对 DSH `0.4.0-rc.1` 编写，`engines.dsh` 为 `^0.4.0-rc.1`。依赖运行时已存在的 `node:crypto` 和 Cordis 提供的 `ctx.on`、`ctx.effect`、`ctx.get('llm')`、可选的 `ctx.get('auxiliaryModel')`；没有额外的 npm 依赖或构建步骤。
+- 兼容性：在 DSH `0.4.0-rc.1` 上验证，`engines.dsh` 放宽为 `>=0.2.0-0 <0.5.0`，接受 0.2.x–0.4.x（包括预发布版）。较旧版本没有插件页配置挂载点或实时状态通道时会安全退化：倒计时与文本指令继续工作，插件页设置和实时状态控件按可用性挂载。依赖运行时已存在的 `node:crypto`、Cordis 提供的 `ctx.on`、`ctx.effect`、`ctx.get('llm')`、可选的 `ctx.get('auxiliaryModel')`，以及 DSH 自带的 `@deepseek-ai/schemastery`；没有构建步骤。
 
 ## 安装
 
@@ -185,16 +185,16 @@ dsh plugin --profile <profile> add dsh-token-sense
 ## 文件
 
 - [`index.js`](index.js)：Cordis Host 插件入口、`agent/pre-step` 包装、API 估算接线和清理。
-- [`client.js`](client.js)：Web 客户端的“时间预算”控件、内联样式和中英文界面文案。
-- [`src/engine.js`](src/engine.js)：预算状态机、新任务识别、用户调整指令、5 秒刻度、到点停止提醒与生命周期清理。
+- [`client.js`](client.js)：Web 客户端的“时间预算”控件、**插件页 → Token Sense** 配置区（模式、API 估算与高级成本）、内联样式和中英文界面文案。
+- [`src/engine.js`](src/engine.js)：预算状态机、新任务识别、用户调整指令、默认 15 秒刻度、到点静默停止提醒与生命周期清理。
 - [`src/heuristic.js`](src/heuristic.js)：零 token 的确定性启发式。
 - [`src/api.js`](src/api.js)：DSH LLM 辅助调用、提示词、超时、JSON 解析。
 - [`src/messages.js`](src/messages.js)：预算/倒计时/调整确认消息的构造与中英文措辞。
 - [`src/time-command.js`](src/time-command.js)：零 token 的时间调整指令与时长解析。
 - [`src/ui-command.js`](src/ui-command.js)：界面命令 `/time-budget` 的参数、语言与用法解析。
-- [`src/config.js`](src/config.js)：默认值与校验。
+- [`src/config.js`](src/config.js)：默认值、volatile 包装解包与校验；`index.js` 导出的 `Config` schema 驱动插件页配置表单。
 - [`src/remote.js`](src/remote.js)：向 Web 客户端提供只读的实时预算状态通道。
-- [`test/unit.test.mjs`](test/unit.test.mjs)：36 个 Node 内置测试运行器测试。
+- [`test/unit.test.mjs`](test/unit.test.mjs)：37 个 Node 内置测试运行器测试。
 - [`test/e2e/`](test/e2e/)：可复现的真实 headless Host + 本地模拟 LLM 路由验证材料（不属于发布包）。
 - [`cordis.patch.yml`](cordis.patch.yml)、[`package.json`](package.json)：bundle 清单、补丁（插件行 + 模型选择偏好行）和 Web 客户端入口声明。
 - [`icon.svg`](icon.svg)：原创秒表与代币图标，使用与相邻官方插件一致的亮蓝渐变以兼顾深色界面。
@@ -207,13 +207,13 @@ node --test test/unit.test.mjs
 
 ## 验证范围
 
-36 个单元测试覆盖配置校验（含默认 `estimator: heuristic`、`mode: normal`、`reminderIntervalSeconds: 15`、`minSeconds: 5`、`apiMaxHeuristicMultiple: 0`、`apiContextMessages: 12`、`maxSeconds: 900`、`apiProvider`/`apiModel` 成对校验）、启发式边界/排序（纯解释/知识问答/短诗词/笑话固定 10 秒、带代码对象的解释为 30 秒、普通小任务 30 秒、“弄个图标，npm token 也搞好了”为 30 秒、“我添加个dsh模型”为 25 秒、明确“只回答、不操作”的技术问题仍为 10 秒、“你不觉得……太……吗”评价问句为 10 秒且“做个蛋”不再误判为开发、插件/功能开发与大型重构会获得更多时间）、附件与列表增量、历史回合不再放大新任务、时间调整指令与时长解析、调整确认/无预算状态、普通用户消息形式的提示与倒计时文案（无 `<system-reminder>`、无插件前缀、无“预算”字样，首次提示与一次性超时提示都明确“超时不要自行结束任务”）、下一任务预设的确认与清除、实时状态快照、API 解析/夹取/失败/超时、5 秒刻度、长步骤不堆积、紧迫提醒、到点只发一次继续提示且之后不再注入、跨任务重置、纯问候/空消息清除预算且不调用估算器、估算途中卸载、子 Agent 跳过、状态清理和 `apply` 接线（含默认启发式不调用 LLM、API 模式下直接回答/短诗词也调用模型且不被锁在 10 秒、估算请求包含工具调用/结果上下文、默认不封顶而配置 1.5 倍时才封顶、缺少 LLM 时限频警告、API 模式绑定辅助模型选择器并使用其路由）。测试还覆盖界面命令解析、`next`/`next-clear`、状态文本、待投递确认队列、Host 命令注册与下一步注入、温和/普通/激进模式对自动估算的缩放、手动与预设时间不被缩放、激进模式的风险提示、只读 Remote 状态通道的严格编码器与状态快照，以及 `package.json` 的客户端入口和 `client.js` 的 slot 注册标记。
+37 个单元测试覆盖配置校验（含默认 `estimator: heuristic`、`mode: normal`、`reminderIntervalSeconds: 15`、`minSeconds: 5`、`apiMaxHeuristicMultiple: 0`、`apiContextMessages: 12`、`maxSeconds: 900`、`apiProvider`/`apiModel` 成对校验、设置 schema 枚举/倍数校验与 volatile 包装的实时读取）、启发式边界/排序（纯解释/知识问答/短诗词/笑话固定 10 秒、带代码对象的解释为 30 秒、普通小任务 30 秒、“弄个图标，npm token 也搞好了”为 30 秒、“我添加个dsh模型”为 25 秒、有界文案/样式小改为 25 秒且明确测试后升级、明确“只回答、不操作”的技术问题仍为 10 秒、“你不觉得……太……吗”评价问句为 10 秒且“做个蛋”不再误判为开发、插件/功能开发与大型重构会获得更多时间）、附件与列表增量、历史回合不再放大新任务、时间调整指令与时长解析、调整确认/无预算状态、普通用户消息形式的提示与倒计时文案（无 `<system-reminder>`、无插件前缀、无“预算”字样，首次提示明确“超时不要自行结束任务”，到截止时间不再注入任何超时提示）、调时间确认与倒计时合并、下一任务预设的确认与清除、实时状态快照、API 解析/夹取/失败/超时、5 秒刻度（默认 15 秒）、长步骤不堆积、紧迫提醒、到点后不再注入任何提醒、跨任务重置、纯问候/空消息清除预算且不调用估算器、估算途中卸载、子 Agent 跳过、状态清理和 `apply` 接线（含默认启发式不调用 LLM、API 模式下直接回答/短诗词也调用模型且不被锁在 10 秒、估算请求包含工具调用/结果上下文、默认不封顶而配置 1.5 倍时才封顶、缺少 LLM 时限频警告、API 模式绑定辅助模型选择器并使用其路由）。测试还覆盖界面命令解析、`next`/`next-clear`、状态文本、待投递确认队列、Host 命令注册与下一步注入、温和/普通/激进模式从实时配置读取并缩放自动估算、手动与预设时间不被缩放、激进模式的风险提示、只读 Remote 状态通道的严格编码器与状态快照，以及 `package.json` 的客户端入口、`engines.dsh` 兼容范围、`client.js` 的插件页配置 section、`configForms` 接入和 slot 注册标记。
 
 端到端验证在独立的 `token-sense-e2e` headless profile 中进行，使用真实 DSH `0.4.0-rc.1` Host、真实 Cordis `agent/pre-step`、真实 `pwsh` 工具调用和本地模拟 LLM 适配器（仅替换模型提供方，不发真实网络请求）。三次运行均以 `completed` 结束，测试 profile、临时会话与日志已清理。为在 6 秒工具调用内观察倒计时，E2E 补丁把 `reminderIntervalSeconds` 设为 5；插件默认仍是 15 秒：
 
 - **默认启发式运行**：mock 日志没有任何 `token-sense-estimate` 调用；第一次主模型请求只有普通用户消息 `User requirement: Finish this task in 35s. Do not end the task on timeout.`；执行 6 秒工具调用后，第二次主模型请求包含普通用户消息 `User requirement: 29s left.`，没有截止时间、已用时间、超时结果、`<system-reminder>` 包装或插件前缀。
 - **API 模式运行**：在覆盖补丁中设置 `estimator: api`，并把 `auxiliary-model-token-sense-estimate` 的模型设为 `token-sense-test/picked-model`；真实 Host 的估算请求确实使用了这个选择。mock 返回 30 秒，默认不再用本地启发式封顶，所以直接采用 30 秒；第二次主模型请求同样只带简短倒计时。
-- **界面命令运行**：真实 Host 中由测试插件在第二个模型步骤前调用 `/time-budget extend 2m --lang zh`（与 Web 控件使用同一条 Host 命令）；第二次主模型请求包含把 35 秒初始预算延长 2 分钟后的 `用户已将时间要求延长为 2m 35s。` 确认通知，且消息记录中没有作为普通聊天消息出现的 `/time-budget` 命令文本。
+- **界面命令运行**：真实 Host 中由测试插件在第二个模型步骤前调用 `/time-budget extend 2m --lang zh`（与 Web 控件使用同一条 Host 命令）；第二次主模型请求包含把 35 秒初始预算延长 2 分钟后的 `用户已将时间要求延长为 2m 35s。` 确认通知（若同一步恰有倒计时，两条会合并成一条），且消息记录中没有作为普通聊天消息出现的 `/time-budget` 命令文本。验证前会先删除旧日志，避免追加型 mock 日志混入上一次运行。
 
 **真实 DeepSeek 远端模型路由未在本次验证中单独调用**。实时状态通道使用与 DSH 其他 Web 插件相同的 `typert` Remote 机制，客户端每秒校准并使用 Host 时间戳本地刷新；仍需在可见界面中确认面板布局、焦点与自动更新时间显示。界面代码经过独立审阅，并修复了展开高度、语言切换与焦点问题，但本会话的桌面 CUA 访问授权请求超时，因此没有截图级视觉验证或真实鼠标点击验证。
 

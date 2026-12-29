@@ -1,7 +1,7 @@
 {
   "name": "dsh-token-sense",
-  "version": "0.6.0",
-  "description": "Task time targets with gentle/normal/aggressive saving modes, lower-frequency reminders, always-visible elapsed time, live Web controls, next-task presets, and opt-in API estimates for the main DeepSeek Harness Agent.",
+  "version": "0.7.1",
+  "description": "Task time targets with gentle/normal/aggressive saving modes, 15-second reminders, remaining/total budget display, live Web controls, next-task presets, unified plugin-page API estimate controls, and silent deadlines for the main DeepSeek Harness Agent.",
   "author": "luyu-go",
   "homepage": "https://github.com/luyu-go/dsh-token-sense#readme",
   "repository": {
@@ -38,7 +38,7 @@
     "test": "node --test test/unit.test.mjs"
   },
   "engines": {
-    "dsh": "^0.4.0-rc.1"
+    "dsh": ">=0.2.0-0 <0.5.0"
   },
   "keywords": [
     "dsh",
@@ -59,5 +59,8 @@
         "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.21.0"
   }
 }

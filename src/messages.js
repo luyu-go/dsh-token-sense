@@ -77,11 +77,9 @@ export function buildCountdownMessage(input) {
   const { language, deadlineAt, now, urgent } = input
   const remainingSeconds = Math.max(0, Math.ceil((deadlineAt - now) / 1000))
   const remaining = formatDuration(remainingSeconds)
-  if (remainingSeconds === 0) {
-    return language === 'zh'
-      ? createUserNotice('用户要求：时间已到；不要因此结束任务，继续完成。', '时间已到；继续完成，不要结束任务')
-      : createUserNotice('User requirement: Time is up. Do not end the task because of it; continue until the work is done.', 'Time is up; continue the task')
-  }
+  // A reached deadline is silent: no extra overdue or "continue" message is
+  // injected, which keeps the reminder cost down and avoids nagging the model.
+  if (remainingSeconds === 0) return undefined
   if (language === 'zh') {
     return createUserNotice(
       urgent ? `用户要求：只剩 ${remaining}。` : `用户要求：还剩 ${remaining}。`,
@@ -92,6 +90,25 @@ export function buildCountdownMessage(input) {
     `User requirement: ${remaining} left.`,
     `${remaining} left`,
   )
+}
+
+/**
+ * Merge notices that land on the same model step (for example a UI budget
+ * adjustment and its countdown) into one user message, saving one injected
+ * message and its repeated prompt tokens.
+ * @param {Array<{content?: Array<{type?: string, text?: string}>, source?: {summary?: string}}>} notices
+ * @returns {object | undefined} one immutable notice, or undefined when empty.
+ */
+export function mergeUserNotices(notices) {
+  const list = (notices ?? []).filter(item => item !== undefined && item !== null)
+  if (list.length === 0) return undefined
+  if (list.length === 1) return list[0]
+  const texts = list.map(notice => {
+    const blocks = Array.isArray(notice.content) ? notice.content : []
+    return blocks.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('')
+  }).filter(text => text !== '')
+  const summary = list.map(notice => notice.source?.summary).filter(Boolean).join('；')
+  return createUserNotice(texts.join(' '), summary)
 }
 
 /**

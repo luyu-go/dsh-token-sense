@@ -48,12 +48,11 @@ window.__ModuleLoader__.load({
         title: '时间预算',
         close: '关闭时间预算面板',
         currentLabel: '当前任务',
-        usedShort: '用时',
         nextShort: '下一任务',
         budgetLabel: '预算',
-        usedLabel: '已用',
         remainingLabel: '剩余',
-        timeHintReached: '已到时间提示',
+        totalBudgetLabel: '总预算',
+        overdue: '已超时',
         noActive: '当前没有进行中的时间预算。',
         nextTaskLabel: '下一任务预设',
         notSet: '未设置',
@@ -61,7 +60,7 @@ window.__ModuleLoader__.load({
         modeGentle: '温和',
         modeNormal: '普通',
         modeAggressive: '激进',
-        modeNote: '模式只影响之后的新任务；当前任务可用下方按钮调整。',
+        modeNote: '模式只影响之后的新任务；请在插件页的 Token Sense 设置中修改。',
         aggressiveWarning: '激进模式时间更短、更省 token；但时间过短时有概率被 AI 当成不合理要求而忽视，可能反而没有 token 优化效果。',
         extend1: '+1 分钟',
         extend5: '+5 分钟',
@@ -75,7 +74,35 @@ window.__ModuleLoader__.load({
         working: '处理中…',
         errorGeneric: '时间预算调整失败，请稍后重试。',
         invalidDuration: '请输入 5 秒到 24 小时之间的时间。',
-        hint: '当前时间与已用时间会自动刷新；下一任务预设只会在新任务开始时生效。',
+        hint: '剩余时间、总预算与超时状态会自动刷新；任务结束后计时自动清除。下一任务预设只会在新任务开始时生效。',
+        settingsTitle: 'Token Sense 设置',
+        settingsIntro: '以下设置立即保存并作用于下一个任务。倒计时提醒固定每 15 秒一次；下一任务预设只保存在当前会话内存中。',
+        settingsMode: '时间模式',
+        settingsModeHint: '模式只影响之后自动估算的新任务；手动设置和下一任务预设不会被缩放。',
+        modeGentleHint: '温和：时间 ×1.4，更宽松。',
+        modeNormalHint: '普通：时间 ×1.0，默认。',
+        modeAggressiveHint: '激进：时间 ×0.6，最省 token；时间过短时有概率被 AI 当作不合理要求而忽视，可能反而没有 token 优化效果。',
+        settingsApiTitle: 'API 估算（可选，会产生辅助模型 token 成本）',
+        settingsApiIntro: '默认启发式：不调用模型、不产生额外 API token。选择 API 后，每个新任务调用一次辅助模型，会消耗 token；失败或超时会自动回退到启发式。',
+        estimatorLabel: '估算方式',
+        estimatorHeuristic: '启发式（不调用模型，零 API token）',
+        estimatorApi: 'API + 启发式回退（消耗辅助模型 token）',
+        modelNote: '模型沿用本页现有的 Token Sense estimation 选择（例如已配置的免费 GLM 模型），不再重复填写 Provider/Model。',
+        advancedApi: 'API 成本高级设置',
+        apiTimeoutLabel: '超时（毫秒）',
+        apiMaxOutputLabel: '最大输出 token',
+        apiContextLabel: '附带最近对话条数',
+        apiCapLabel: '估值封顶倍数（0=不封顶）',
+        saveApi: '保存 API 设置',
+        saving: '保存中…',
+        apiSaved: 'API 设置已保存',
+        modeSaved: '模式已保存',
+        saveFailed: '保存失败，请检查设置后重试。',
+        invalidApi: '请检查数字：超时 500–60000ms，输出 64–2048 tokens，上下文 0–20 条，封顶倍数 0 或 1–10。',
+        settingsLoading: '正在读取设置…',
+        settingsUnavailable: '当前 Host 没有提供 Token Sense 的可编辑设置。请确认插件已启用，并检查配置。',
+        settingsReadonly: '当前设置文件为只读，暂时无法保存。',
+        settingsMissing: '找不到 DSH 设置表单服务，请确认 dsh-client-ui-settings 已启用。',
       },
       en: {
         trigger: 'Time budget',
@@ -83,12 +110,11 @@ window.__ModuleLoader__.load({
         title: 'Time budget',
         close: 'Close time budget panel',
         currentLabel: 'Current task',
-        usedShort: 'Used',
         nextShort: 'Next task',
         budgetLabel: 'Budget',
-        usedLabel: 'Used',
         remainingLabel: 'Left',
-        timeHintReached: 'Time hint reached',
+        totalBudgetLabel: 'Total budget',
+        overdue: 'Overdue',
         noActive: 'No active time budget.',
         nextTaskLabel: 'Next-task preset',
         notSet: 'Not set',
@@ -96,7 +122,7 @@ window.__ModuleLoader__.load({
         modeGentle: 'Gentle',
         modeNormal: 'Normal',
         modeAggressive: 'Aggressive',
-        modeNote: 'The mode applies to new tasks; use the controls below to adjust the current one.',
+        modeNote: 'The mode applies to new tasks. Change it in the Token Sense settings on the plugin page.',
         aggressiveWarning: 'Aggressive uses shorter limits to save more tokens, but a limit that is too short may be ignored as unreasonable, so token savings are not guaranteed.',
         extend1: '+1 min',
         extend5: '+5 min',
@@ -110,7 +136,35 @@ window.__ModuleLoader__.load({
         working: 'Working…',
         errorGeneric: 'Could not update the time budget. Try again.',
         invalidDuration: 'Enter a time from 5 seconds to 24 hours.',
-        hint: 'Current and elapsed time refresh automatically. The next-task preset applies only when a new task starts.',
+        hint: 'Remaining time, total budget, and overrun refresh automatically. Timing clears when the task finishes. The next-task preset applies only when a new task starts.',
+        settingsTitle: 'Token Sense settings',
+        settingsIntro: 'Changes below save immediately for the next task. Countdown reminders remain every 15 seconds. The next-task preset stays in session memory only.',
+        settingsMode: 'Time mode',
+        settingsModeHint: 'The mode applies only to future automatic estimates; manual changes and the next-task preset are not scaled.',
+        modeGentleHint: 'Gentle: time ×1.4, more headroom.',
+        modeNormalHint: 'Normal: time ×1.0, default.',
+        modeAggressiveHint: 'Aggressive: time ×0.6 and the most token savings; a limit that is too short may be ignored as unreasonable, so savings are not guaranteed.',
+        settingsApiTitle: 'API estimation (optional, costs auxiliary-model tokens)',
+        settingsApiIntro: 'The default heuristics make no model call and cost no API tokens. API mode calls the auxiliary model once per new task, which costs tokens; failures and timeouts fall back to heuristics automatically.',
+        estimatorLabel: 'Estimator',
+        estimatorHeuristic: 'Heuristics (no model call, zero API tokens)',
+        estimatorApi: 'API with heuristic fallback (uses auxiliary-model tokens)',
+        modelNote: 'The model follows the existing Token Sense estimation picker on this page (for example the configured free GLM model). There are no separate Provider/Model fields to fill here.',
+        advancedApi: 'Advanced API cost settings',
+        apiTimeoutLabel: 'Timeout (ms)',
+        apiMaxOutputLabel: 'Max output tokens',
+        apiContextLabel: 'Recent messages in context',
+        apiCapLabel: 'Estimate cap multiple (0 = no cap)',
+        saveApi: 'Save API settings',
+        saving: 'Saving…',
+        apiSaved: 'API settings saved',
+        modeSaved: 'Mode saved',
+        saveFailed: 'Could not save. Check the settings and try again.',
+        invalidApi: 'Check the numbers: timeout 500–60000 ms, max output 64–2048 tokens, context 0–20 messages, cap 0 or 1–10.',
+        settingsLoading: 'Loading settings…',
+        settingsUnavailable: 'This Host does not expose editable Token Sense settings. Confirm the plugin is enabled and check its configuration.',
+        settingsReadonly: 'The current settings file is read-only; changes cannot be saved.',
+        settingsMissing: 'The DSH settings form service is unavailable. Confirm that dsh-client-ui-settings is enabled.',
       },
     }
 
@@ -306,6 +360,11 @@ window.__ModuleLoader__.load({
   font-size: 11px;
   line-height: 1.4;
 }
+.ts-ui-modeValue {
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+}
 .ts-ui-actions,
 .ts-ui-form {
   display: flex;
@@ -392,6 +451,94 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-state-error-primary);
   font-size: 11px;
   line-height: 1.4;
+}
+.ts-settings-root {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(720px, 100%);
+  padding: 20px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ts-settings-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.ts-settings-intro,
+.ts-settings-hint {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.ts-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 12px;
+}
+.ts-settings-section h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ts-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ts-settings-field > span {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.ts-settings-input,
+.ts-settings-select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+.ts-settings-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ts-settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ts-settings-message {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.ts-settings-error {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+}
+.ts-settings-advanced {
+  margin-top: 4px;
+}
+.ts-settings-advanced > summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+@media (max-width: 560px) {
+  .ts-settings-row { grid-template-columns: 1fr; }
 }
 `
 
@@ -662,24 +809,31 @@ window.__ModuleLoader__.load({
           const clock = data && typeof data.serverNow === 'number'
             ? data.serverNow + (Date.now() - live.receivedAt)
             : Date.now()
-          let usedMs = 0
           let remainingMs = 0
+          let overrunMs = 0
           if (active) {
-            usedMs = Math.max(0, clock - data.startedAt)
-            remainingMs = Math.max(0, data.deadlineAt - clock)
+            const signedRemainingMs = data.deadlineAt - clock
+            remainingMs = Math.max(0, signedRemainingMs)
+            overrunMs = Math.max(0, -signedRemainingMs)
           }
           const budgetText = active ? formatSeconds(data.budgetMs / 1000) : ''
-          const usedText = formatSeconds(usedMs / 1000)
           const remainingText = formatSeconds(remainingMs / 1000)
+          const overrunText = formatSeconds(overrunMs / 1000)
           const nextSecondsValue = data && typeof data.nextBudgetMs === 'number' && data.nextBudgetMs > 0
             ? Math.round(data.nextBudgetMs / 1000)
             : null
           const nextText = nextSecondsValue === null ? t('notSet') : formatSeconds(nextSecondsValue)
           const liveText = active
-            ? `${t('budgetLabel')} ${budgetText} · ${t('usedLabel')} ${usedText} · ${remainingMs > 0 ? `${t('remainingLabel')} ${remainingText}` : t('timeHintReached')}`
+            ? remainingMs > 0
+              ? `${t('remainingLabel')} ${remainingText} / ${t('totalBudgetLabel')} ${budgetText}`
+              : `${t('overdue')} ${overrunText} / ${t('totalBudgetLabel')} ${budgetText}`
             : t('noActive')
           let triggerText = `${t('trigger')} · ${modeText}`
-          if (active) triggerText = `${t('usedShort')} ${usedText} · ${t('budgetLabel')} ${budgetText} · ${modeText}`
+          if (active) {
+            triggerText = remainingMs > 0
+              ? `${t('remainingLabel')} ${remainingText} / ${t('totalBudgetLabel')} ${budgetText} · ${modeText}`
+              : `${t('overdue')} ${overrunText} / ${t('totalBudgetLabel')} ${budgetText} · ${modeText}`
+          }
           else if (nextSecondsValue !== null) triggerText = `${t('nextShort')} ${formatSeconds(nextSecondsValue)} · ${modeText}`
           const triggerTitle = data === null ? t('triggerTitle') : triggerText
 
@@ -789,20 +943,7 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'ts-ui-modeRow' },
               h('span', { className: 'ts-ui-caption' }, t('modeLabel')),
-              h('div', {
-                className: 'ts-ui-modeButtons',
-                role: 'group',
-                'aria-label': t('modeLabel'),
-              },
-                ['gentle', 'normal', 'aggressive'].map(name => h('button', {
-                  key: name,
-                  type: 'button',
-                  className: `ts-ui-mode${mode === name ? ' is-active' : ''}`,
-                  'aria-pressed': mode === name,
-                  'aria-disabled': busy,
-                  onClick: () => act(`mode ${name}`),
-                }, t(name === 'gentle' ? 'modeGentle' : name === 'aggressive' ? 'modeAggressive' : 'modeNormal')))
-              ),
+              h('span', { className: 'ts-ui-modeValue' }, modeText),
             ),
             h('div', { className: 'ts-ui-modeNote' }, mode === 'aggressive' ? t('aggressiveWarning') : t('modeNote')),
             h('div', { className: 'ts-ui-actions' },
@@ -864,12 +1005,226 @@ window.__ModuleLoader__.load({
           )
         }
 
+        function apiDraftFrom(value) {
+          return {
+            estimator: value?.estimator === 'api' ? 'api' : 'heuristic',
+            apiTimeoutMs: String(value?.apiTimeoutMs ?? 8000),
+            apiMaxOutputTokens: String(value?.apiMaxOutputTokens ?? 512),
+            apiContextMessages: String(value?.apiContextMessages ?? 12),
+            apiMaxHeuristicMultiple: String(value?.apiMaxHeuristicMultiple ?? 0),
+          }
+        }
+
+        function TokenSenseSettings() {
+          useSyncExternalStore(subscribeLocale, readUiLanguage, () => 'en')
+          const [form, setForm] = useState(null)
+          const [snapshot, setSnapshot] = useState(null)
+          const [missing, setMissing] = useState(false)
+          const [draft, setDraft] = useState(null)
+          const [busy, setBusy] = useState('')
+          const [message, setMessage] = useState('')
+          const [error, setError] = useState('')
+
+          useEffect(() => {
+            const configForms = getService('configForms')
+            if (!configForms || typeof configForms.get !== 'function') {
+              setMissing(true)
+              return undefined
+            }
+            const controller = configForms.get('token-sense')
+            setForm(controller)
+            setSnapshot(controller.getSnapshot())
+            return controller.subscribe(() => setSnapshot(controller.getSnapshot()))
+          }, [])
+
+          const status = snapshot?.status
+          const revision = snapshot?.revision
+          useEffect(() => {
+            if (status === 'ready' && snapshot?.value) setDraft(apiDraftFrom(snapshot.value))
+          }, [status, revision])
+
+          const value = snapshot?.value ?? {}
+          const writable = snapshot?.writable === true && status === 'ready'
+          const mode = value.mode === 'gentle' || value.mode === 'aggressive' ? value.mode : 'normal'
+          const modeText = t(mode === 'gentle' ? 'modeGentle' : mode === 'aggressive' ? 'modeAggressive' : 'modeNormal')
+          const modeHint = t(mode === 'gentle' ? 'modeGentleHint' : mode === 'aggressive' ? 'modeAggressiveHint' : 'modeNormalHint')
+
+          const saveMode = async (name) => {
+            if (!form || !writable || busy !== '') return
+            setBusy('mode')
+            setError('')
+            setMessage('')
+            try {
+              const accepted = await form.set('mode', name)
+              if (accepted) setMessage(t('modeSaved'))
+              else setError(t('saveFailed'))
+            } catch (cause) {
+              console.warn('token-sense: saving mode failed', cause)
+              setError(t('saveFailed'))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const saveApi = async (event) => {
+            event.preventDefault()
+            if (!form || !writable || busy !== '' || !draft) return
+            const integerIn = (raw, low, high) => {
+              const text = String(raw ?? '').trim()
+              if (text === '') return null
+              const number = Number(text)
+              return Number.isInteger(number) && number >= low && number <= high ? number : null
+            }
+            const timeout = integerIn(draft.apiTimeoutMs, 500, 60000)
+            const maxOutput = integerIn(draft.apiMaxOutputTokens, 64, 2048)
+            const context = integerIn(draft.apiContextMessages, 0, 20)
+            const capText = String(draft.apiMaxHeuristicMultiple ?? '').trim()
+            const cap = capText === '' ? NaN : Number(capText)
+            const capValid = Number.isFinite(cap) && (cap === 0 || (cap >= 1 && cap <= 10))
+            if (timeout === null || maxOutput === null || context === null || !capValid) {
+              setError(t('invalidApi'))
+              setMessage('')
+              return
+            }
+            setBusy('api')
+            setError('')
+            setMessage('')
+            try {
+              const accepted = await form.mutate([
+                { op: 'set', path: ['estimator'], value: draft.estimator === 'api' ? 'api' : 'heuristic' },
+                { op: 'set', path: ['apiTimeoutMs'], value: timeout },
+                { op: 'set', path: ['apiMaxOutputTokens'], value: maxOutput },
+                { op: 'set', path: ['apiContextMessages'], value: context },
+                { op: 'set', path: ['apiMaxHeuristicMultiple'], value: cap },
+              ])
+              if (accepted) setMessage(t('apiSaved'))
+              else setError(t('saveFailed'))
+            } catch (cause) {
+              console.warn('token-sense: saving API settings failed', cause)
+              setError(t('saveFailed'))
+            } finally {
+              setBusy('')
+            }
+          }
+
+          const input = (key, type, placeholder) => h('input', {
+            className: 'ts-settings-input',
+            type,
+            value: draft ? draft[key] : '',
+            placeholder: placeholder ?? '',
+            disabled: !writable || busy !== '',
+            onChange: event => {
+              const next = event.target.value
+              setDraft(previous => ({ ...previous, [key]: next }))
+            },
+          })
+
+          let content
+          if (missing) {
+            content = h('div', { className: 'ts-settings-error', role: 'alert' }, t('settingsMissing'))
+          } else if (!snapshot || status === 'loading' || (status === 'ready' && !draft)) {
+            content = h('div', { className: 'ts-settings-hint' }, t('settingsLoading'))
+          } else if (status === 'unavailable') {
+            content = h('div', { className: 'ts-settings-error', role: 'alert' }, t('settingsUnavailable'))
+          } else {
+            content = h('div', { className: 'ts-settings-root', 'aria-busy': busy !== '' },
+              h('h2', { className: 'ts-settings-title' }, t('settingsTitle')),
+              h('p', { className: 'ts-settings-intro' }, t('settingsIntro')),
+              !writable ? h('div', { className: 'ts-settings-error', role: 'alert' }, t('settingsReadonly')) : null,
+              h('section', { className: 'ts-settings-section' },
+                h('h3', null, t('settingsMode')),
+                h('p', { className: 'ts-settings-hint' }, t('settingsModeHint')),
+                h('div', {
+                  className: 'ts-ui-modeButtons',
+                  role: 'group',
+                  'aria-label': t('settingsMode'),
+                },
+                  ['gentle', 'normal', 'aggressive'].map(name => h('button', {
+                    key: name,
+                    type: 'button',
+                    className: `ts-ui-mode${mode === name ? ' is-active' : ''}`,
+                    'aria-pressed': mode === name,
+                    disabled: !writable || busy !== '',
+                    onClick: () => { void saveMode(name) },
+                  }, t(name === 'gentle' ? 'modeGentle' : name === 'aggressive' ? 'modeAggressive' : 'modeNormal'))),
+                ),
+                h('p', { className: 'ts-settings-hint' }, mode === 'aggressive' ? t('modeAggressiveHint') : modeHint),
+              ),
+                h('form', { className: 'ts-settings-section', onSubmit: saveApi },
+                  h('h3', null, t('settingsApiTitle')),
+                  h('p', { className: 'ts-settings-hint' }, t('settingsApiIntro')),
+                h('label', { className: 'ts-settings-field' },
+                  h('span', null, t('estimatorLabel')),
+                  h('select', {
+                    className: 'ts-settings-select',
+                    value: draft.estimator,
+                    disabled: !writable || busy !== '',
+                    onChange: event => setDraft(previous => ({ ...previous, estimator: event.target.value })),
+                  },
+                    h('option', { value: 'heuristic' }, t('estimatorHeuristic')),
+                    h('option', { value: 'api' }, t('estimatorApi')),
+                  ),
+                ),
+                h('p', { className: 'ts-settings-hint' }, t('modelNote')),
+                h('details', { className: 'ts-settings-advanced' },
+                  h('summary', null, t('advancedApi')),
+                  h('div', { className: 'ts-settings-row' },
+                    h('label', { className: 'ts-settings-field' },
+                      h('span', null, t('apiTimeoutLabel')),
+                      input('apiTimeoutMs', 'number'),
+                    ),
+                    h('label', { className: 'ts-settings-field' },
+                      h('span', null, t('apiMaxOutputLabel')),
+                      input('apiMaxOutputTokens', 'number'),
+                    ),
+                  ),
+                  h('div', { className: 'ts-settings-row' },
+                    h('label', { className: 'ts-settings-field' },
+                      h('span', null, t('apiContextLabel')),
+                      input('apiContextMessages', 'number'),
+                    ),
+                    h('label', { className: 'ts-settings-field' },
+                      h('span', null, t('apiCapLabel')),
+                      input('apiMaxHeuristicMultiple', 'number'),
+                    ),
+                  ),
+                ),
+                h('div', { className: 'ts-settings-actions' },
+                  h('button', {
+                    type: 'submit',
+                    className: 'ts-ui-submit',
+                    disabled: !writable || busy !== '',
+                  }, busy === 'api' ? t('saving') : t('saveApi')),
+                  h('span', { className: 'ts-settings-message', role: 'status', 'aria-live': 'polite' },
+                    busy !== '' ? t('saving') : message),
+                ),
+                error ? h('div', { className: 'ts-settings-error', role: 'alert' }, error) : null,
+              ),
+            )
+          }
+          return h('div', null, h('style', null, STYLE), content)
+        }
+
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
           name: 'conversation.composer.dock',
           id: 'token-sense-time-budget',
           order: 30,
           label: 'Token Sense time budget',
         }, TimeBudgetControl))
+        try {
+          // One place for every Token Sense preference: the plugin page already
+          // hosts the auxiliary-model picker, so mode, API estimation, and the
+          // advanced cost fields live together there for all supported DSH versions.
+          ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+            name: 'plugins.bundle.config',
+            key: 'dsh-token-sense',
+            locale: LOCALE_NS,
+          }, TokenSenseSettings))
+        } catch (cause) {
+          // Older DSH clients may not declare this slot yet; the budget panel
+          // and Host defaults keep working.
+          console.warn('token-sense: plugin configuration page unavailable', cause)
+        }
       },
     }
   },

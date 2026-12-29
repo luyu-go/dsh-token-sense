@@ -18,6 +18,18 @@ export const DEFAULT_CONFIG = Object.freeze({
 
 const KNOWN_KEYS = new Set(Object.keys(DEFAULT_CONFIG))
 
+/**
+ * Unwrap one Loader config value. Fields marked `.volatile()` arrive as
+ * wrapper objects whose `.get()` reads the live value written by the Settings
+ * service; ordinary fields arrive as plain JSON values.
+ * @param {unknown} value raw config entry.
+ */
+export function unwrapVolatile(value) {
+  if (value === null || typeof value !== 'object' || typeof value.get !== 'function') return value
+  const volatile = Object.getOwnPropertySymbols(value).some(symbol => String(symbol).includes('cosmokit.volatile'))
+  return volatile ? value.get() : value
+}
+
 function integer(raw, key, minimum, maximum) {
   const value = raw[key]
   if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
@@ -43,8 +55,11 @@ export function normalizeConfig(input) {
   if (input !== undefined && input !== null && (typeof input !== 'object' || Array.isArray(input))) {
     throw new TypeError('token-sense: config must be a mapping')
   }
-  const raw = { ...DEFAULT_CONFIG, ...(input ?? {}) }
-  for (const key of Object.keys(input ?? {})) {
+  const plain = input === undefined || input === null
+    ? {}
+    : Object.fromEntries(Object.entries(input).map(([key, value]) => [key, unwrapVolatile(value)]))
+  const raw = { ...DEFAULT_CONFIG, ...plain }
+  for (const key of Object.keys(plain)) {
     if (!KNOWN_KEYS.has(key)) throw new TypeError(`token-sense: unknown config key ${JSON.stringify(key)}`)
   }
   if (!['api', 'heuristic'].includes(raw.estimator)) {

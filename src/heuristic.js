@@ -58,6 +58,13 @@ const CREATIVE_ACTION = /^(?:(?:请|帮我|麻烦|给我|请你)\s*)?(?:写|作|
 const TECHNICAL_SCOPE = /代码|程序|脚本|项目|文件|接口|数据库|报错|异常|函数|变量|算法|架构|模块|插件|\bbug\b|\berror\b|\bcode\b|\bscript\b|\bprogram\b|\bproject\b|\bfile\b|\bapi\b|\bfunction\b|\bclass\b|\bcomponent\b|\bplugin\b|服务器|\bserver\b|前端|\bfrontend\b|后端|\bbackend\b/i
 const GREETING = /^(?:(?:hi|hello|hey|ok|thanks?|thank you)\b|(?:你好|您好|嗨|在吗|哈喽|嗨喽|谢谢|好的))[!！。.?\s]*$/iu
 const SMALL_TASK = /错别字|拼写|\btypo\b|重命名|\brename\b|格式化|\bformat(?:ting)?\b|缩进|加注释|一行|one[- ]line|小改|small change|quick fix|simple fix|轻微|只要改|仅改|改个名字/i
+// A bounded wording/style edit: it names a small visible surface (copy, label,
+// color, spacing, title, comment, ...) instead of a feature. This prevents a
+// request such as "change the button label" from receiving the 120s `build`
+// baseline, while anything wider or verified stays on the larger estimate.
+const EDIT_VERB = /修改|调整|改动|改|换|替换|更新|修正|修复|删除|移除|去掉|加上|补上|\b(?:change|edit|update|tweak|adjust|fix|replace|rename)\b/i
+const EDIT_SCOPE = /文案|文字|标题|名称|名字|样式|颜色|字体|图标|按钮|间距|提示语|提示文字|措辞|错别字|拼写|注释|缩进|字段名|变量名|路径|链接|显示文本|\b(?:copy|text|label|title|wording|style|color|colour|font|icon|spacing|comment|typo|placeholder)\b/i
+const EDIT_ESCALATE = /多文件|多个文件|所有|全部|整个|端到端|测试|验证|接口|数据库|登录|认证|授权|权限|\boauth\b|\bapi\b|\bwebhook\b|\bmock\b|集成|接入|实现|开发|新增功能|完整功能|重构|迁移|\btest(?:s|ing)?\b|\bverify\b|\brefactor\b|\bmigrat|\bintegrat|\bimplement\b|\bfeature\b|end[- ]to[- ]end/i
 // A question that explicitly says "answer only / do not act" is still a
 // one-response task even when it mentions plugin, token, npm, or multiple
 // "and also..." question clauses.
@@ -202,6 +209,17 @@ export function estimateHeuristic(input, limits) {
     category = 'small-add'
     base = Math.min(base, 25)
   }
+  const smallEdit = !smallTask
+    && EDIT_VERB.test(text)
+    && EDIT_SCOPE.test(text)
+    && files.size <= 2
+    && listItems < 3
+    && largeScope === 0
+    && !EDIT_ESCALATE.test(text)
+  if (smallEdit) {
+    category = 'edit'
+    base = Math.min(base, 25)
+  }
 
   let multiplier = 1
   if (length > 160) multiplier *= 1.08
@@ -212,7 +230,7 @@ export function estimateHeuristic(input, limits) {
   if (categories.length > 1) multiplier *= 1 + Math.min(4, categories.length - 1) * 0.06
   if (multiStep > 0) multiplier *= 1 + Math.min(3, multiStep) * 0.12
   if (largeScope > 0) multiplier *= 1 + Math.min(3, largeScope) * 0.25
-  if (!smallTask && categories.length > 0) {
+  if (!smallTask && !smallEdit && categories.length > 0) {
     const integrations = matchesAny(INTEGRATIONS, text)
     if (integrations > 0) multiplier *= 1 + Math.min(4, integrations) * 0.12
   }
@@ -234,7 +252,7 @@ export function estimateHeuristic(input, limits) {
   const rawSeconds = base * multiplier + extraSeconds
   const seconds = clampSeconds(rawSeconds, limits)
   const lowConfidence = category === 'general' || categories.length >= 3 || length > 1600 || uncertainty > 0 || categories.length === 0
-  const highConfidence = !lowConfidence && (smallTask || simpleAdd || (categories.length === 1 && length < 400))
+  const highConfidence = !lowConfidence && (smallTask || simpleAdd || smallEdit || (categories.length === 1 && length < 400))
   const confidence = lowConfidence ? 'low' : highConfidence ? 'high' : 'medium'
   const reason = `Heuristic: ${category} base ${base}s, multiplier ${multiplier.toFixed(2)}, +${Math.round(extraSeconds)}s adjustments.`
   return { seconds, confidence, reason, category }
