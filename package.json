@@ -1,7 +1,7 @@
 {
   "name": "dsh-token-sense",
-  "version": "0.8.0",
-  "description": "Task time targets with gentle/normal/aggressive saving modes, a model-callable early re-estimate tool with full main-model context, stronger coding/test heuristics, 15-second reminders, remaining/total budget display, live Web controls, next-task presets, unified plugin-page API estimate controls, and silent deadlines for the main DeepSeek Harness Agent.",
+  "version": "0.8.1",
+  "description": "Task time targets with gentle/normal/aggressive saving modes, a model-callable early re-estimate tool with full main-model context, stronger coding/test heuristics, adaptive per-category calibration from actual completed-task durations, 15-second reminders, remaining/total budget display, live Web controls, next-task presets, unified plugin-page API estimate controls, and silent deadlines for the main DeepSeek Harness Agent.",
   "author": "luyu-go",
   "homepage": "https://github.com/luyu-go/dsh-token-sense#readme",
   "repository": {

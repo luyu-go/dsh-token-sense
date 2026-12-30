@@ -7,12 +7,12 @@ const SEQUENCE_RE = /(?:第一|第二|第三|第四|第五|首先|其次)[、，
 const CATEGORIES = [
   {
     name: 'refactor',
-    base: 150,
+    base: 210,
     pattern: /重构|重写|迁移|升级|替换|改造|移植|\brefactor|\brewrite|\bmigrat(?:e|ion)|\bupgrad(?:e|ing)|\bport(?:ing)?\b/i,
   },
   {
     name: 'build',
-    base: 120,
+    base: 180,
     pattern: /开发|实现|编写|搭建|创建|新增|添加|集成|接入|修改|改动|改成|增加|加上|加个|加一个|扩展|完善|迭代|(?:做|写)(?:一?个)[^，。！？\n]{0,18}(?:插件|脚本|程序|工具|功能|页面|应用|项目|接口|服务|模块|组件|函数|测试)|\bbuild\b|\bimplement|\bdevelop|\bcreate\b|\bwrite (?:a |an |the )?(?:[\w-]+ ){0,4}(?:plugin|script|tool|page|feature|app|module|component)|\badd (?:a |an )?feature\b|\bintegrat(?:e|ion)/i,
   },
   {
@@ -22,7 +22,7 @@ const CATEGORIES = [
   },
   {
     name: 'optimize',
-    base: 60,
+    base: 75,
     pattern: /优化|提速|性能|节省|精简|\bimprove|\boptimi[sz]e|\bperformance\b|\bspeed up\b|\breduce .*tokens?/i,
   },
   {
@@ -37,7 +37,7 @@ const CATEGORIES = [
   },
   {
     name: 'fix',
-    base: 45,
+    base: 60,
     pattern: /修复|排查|调试|解决.*(?:bug|报错|错误|异常|失败|崩溃)|\bbug\b|\bfix\b|\bdebug\b|\btroubleshoot|\btraceback\b|报错|异常|崩溃/i,
   },
   {

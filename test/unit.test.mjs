@@ -237,7 +237,7 @@ test('heuristic: zero-token estimates are bounded, rounded, and deterministic', 
 
   const fix = estimateHeuristic({ text: '帮我修复 src/app.ts 的登录崩溃，并补上回归测试' }, LIMITS)
   assert.equal(fix.category, 'fix')
-  assert(fix.seconds >= 40 && fix.seconds <= 90)
+  assert(fix.seconds >= 60 && fix.seconds <= 120)
   assert.equal(fix.seconds % 5, 0)
 
   const smallFeature = estimateHeuristic({
@@ -248,7 +248,7 @@ test('heuristic: zero-token estimates are bounded, rounded, and deterministic', 
       + '1. 先梳理所有模块和依赖\n2. 重写核心服务\n3. 更新前端页面和 API\n4. 添加并发缓存与持久化\n5. 完成回归测试和文档\n'
       + 'src/a.ts src/b.ts src/c.ts src/d.ts src/e.ts src/f.ts README.md package.json',
   }, LIMITS)
-  assert.equal(smallFeature.seconds, 215)
+  assert.equal(smallFeature.seconds, 315)
   assert(largeFeature.seconds > smallFeature.seconds)
   assert(largeFeature.seconds <= LIMITS.maxSeconds)
   assert.equal(largeFeature.seconds % 5, 0)
@@ -546,7 +546,7 @@ test('engine: a new human message resets budget and language; other claimed mess
     content: [{ type: 'text', text: 'Continue the goal.' }],
   }
   const reminder = await engine.processStep(payload(a, [synthetic], { turn: 2 }), enter())
-  assert.match(reminder.content[0].text, /用户要求：还剩 1m 08s。/)
+  assert.match(reminder.content[0].text, /用户要求：还剩 1m 28s。/)
   assert.equal(engine.states.get('s1'), oldState)
 
   const next = await engine.processStep(payload(a, [human('Please fix the bug in src/app.ts and run tests')], { turn: 3 }), enter())
@@ -879,6 +879,35 @@ test('engine: finish, forget, and clear release timing state without touching ot
   assert.equal(engine.states.size, 0)
 })
 
+test('engine: completed task durations calibrate the next automatic estimate', async () => {
+  const start = 3_000_000
+  const { engine, setNow } = engineWith({}, {
+    now: start,
+    estimateTask: async ({ heuristic }) => ({ ...heuristic, method: 'heuristic', fallback: false }),
+  })
+  const a = agent('calibrated')
+  const task = '开发一个数据导出功能并完成测试'
+  await engine.processStep(payload(a, [human(task)]), enter())
+  const first = engine.states.get(a.id)
+  const firstSeconds = first.budgetMs / 1000
+
+  // The task took twice its allocated time, so the next estimate in this category rises.
+  setNow(start + firstSeconds * 2000)
+  engine.finishTask(a, start + firstSeconds * 2000)
+  assert.equal(engine.states.has(a.id), false)
+  await engine.processStep(payload(a, [human(task)]), enter())
+  const second = engine.states.get(a.id)
+  const factor = engine.calibrationFactor('build')
+  assert(factor > 1.4 && factor < 1.6)
+  assert(second.budgetMs > first.budgetMs)
+  assert.equal(second.budgetMs % 5000, 0)
+
+  // Manual budgets are never learned from and never scaled by calibration.
+  engine.adjustBudget(a.id, { action: 'set', seconds: 60 }, start + 10_000)
+  engine.finishTask(a, start + 70_000)
+  assert.equal(engine.calibrations.get('build').length, 1)
+})
+
 test('engine: unloading during an in-flight estimate prevents a late reminder', async () => {
   let resolveEstimate
   const pending = new Promise(resolve => { resolveEstimate = resolve })
@@ -1139,8 +1168,8 @@ test('plugin apply: API mode uses the picker route and an optional configured he
   const preStep = handlers.get('agent/pre-step')
   const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
   assert.equal(result.messages.length, 2)
-  // Local heuristic is 60s, so the explicit 1.5x safety cap limits the API's 900s to 90s.
-  assert.match(result.messages[1].content[0].text, /User requirement: Finish this task in 1m 30s\./)
+  // The explicit 1.5x safety cap limits the API's 900s to about two minutes.
+  assert.match(result.messages[1].content[0].text, /User requirement: Finish this task in 2m 00s\./)
   assert.doesNotMatch(result.messages[1].content[0].text, /estimated|3m 10s|15m 00s/)
   assert.equal(llmCalls.length, 1)
   assert.equal(llmCalls[0].provider, 'slot-provider')

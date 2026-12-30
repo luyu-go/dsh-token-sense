@@ -53,7 +53,34 @@ export class TaskSenseEngine {
     this.states = new Map()
     this.pending = new Map()
     this.nextBudgets = new Map()
+    // Per-category ratios of actual active task duration to the allocated budget.
+    // They let the next automatic estimate learn from tasks that ended early or overran.
+    this.calibrations = new Map()
     this.disposed = false
+  }
+
+  /** Smoothed multiplier for automatic estimates in a task category. */
+  calibrationFactor(category) {
+    const samples = this.calibrations.get(category)
+    if (!samples || samples.length === 0) return 1
+    const ratios = samples.slice(-6)
+    // One prior observation at 1.0 prevents a single unusual task from dominating.
+    const average = (1 + ratios.reduce((sum, ratio) => sum + ratio, 0)) / (1 + ratios.length)
+    return Math.min(3, Math.max(0.6, average))
+  }
+
+  /** Record the real duration of a finished automatic task for future calibration. */
+  recordDuration(state, now) {
+    if (!state || state.method === 'manual' || state.method === 'preset') return
+    const category = state.category
+    const budgetSeconds = state.budgetMs / 1000
+    const actualSeconds = (now - state.startedAt) / 1000
+    if (!category || !Number.isFinite(actualSeconds) || actualSeconds < 5 || budgetSeconds <= 0) return
+    const ratio = Math.min(4, Math.max(0.25, actualSeconds / budgetSeconds))
+    const samples = this.calibrations.get(category) ?? []
+    samples.push(ratio)
+    if (samples.length > 12) samples.shift()
+    this.calibrations.set(category, samples)
   }
 
   /**
@@ -118,8 +145,10 @@ export class TaskSenseEngine {
         estimate = { ...heuristic, method: 'heuristic', fallback: true }
       }
       const mode = this.currentMode()
+      const category = heuristic.category
+      const calibration = estimate.method === 'preset' ? 1 : this.calibrationFactor(category)
       const seconds = Math.round(
-        estimate.method === 'preset' ? estimate.seconds : scaleForMode(estimate.seconds, mode, limits),
+        estimate.method === 'preset' ? estimate.seconds : scaleForMode(estimate.seconds * calibration, mode, limits),
       )
       const budgetMs = seconds * 1000
       const injectedAt = this.now()
@@ -130,6 +159,8 @@ export class TaskSenseEngine {
         budgetMs,
         method: estimate.method === 'api' ? 'api' : estimate.method === 'preset' ? 'preset' : 'heuristic',
         mode,
+        category,
+        calibration,
         fallback: estimate.fallback === true,
         language: pickLanguage(this.config.language, text),
         lastBucket: Math.floor(Math.max(0, injectedAt - now) / intervalMs),
@@ -449,9 +480,10 @@ export class TaskSenseEngine {
    * End the current task when its Agent goes idle. Keep the next-task preset
    * but drop stale confirmations that were never delivered to a model step.
    */
-  finishTask(agent) {
+  finishTask(agent, now = this.now()) {
     const key = sessionOf(agent)?.id
     if (key !== undefined) {
+      this.recordDuration(this.states.get(key), now)
       this.states.delete(key)
       this.pending.delete(key)
     }
@@ -463,6 +495,7 @@ export class TaskSenseEngine {
     this.states.clear()
     this.pending.clear()
     this.nextBudgets.clear()
+    this.calibrations.clear()
   }
 
   /**
