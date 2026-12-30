@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
 import { Config, apply } from '../index.js'
-import { ApiEstimateError, buildApiPrompt, estimateWithApi, parseApiEstimate } from '../src/api.js'
+import { ApiEstimateError, buildApiPrompt, buildResetPrompt, estimateWithApi, parseApiEstimate } from '../src/api.js'
 import { DEFAULT_CONFIG, normalizeConfig } from '../src/config.js'
 import { TaskSenseEngine, attachmentCounts, isHumanMessage, isSubagent } from '../src/engine.js'
 import { estimateHeuristic } from '../src/heuristic.js'
@@ -1293,4 +1293,135 @@ test('remote: status channel uses strict typert codecs and returns the engine sn
   assert.equal(typeof invocation.result.encode, 'function')
   assert.equal(typeof invocation.result.typeSymbol, 'string')
   assert.equal(registerLiveStatus({ get() { return undefined } }, engine), false)
+})
+
+test('heuristic: counts explicit tests, verification loops, and debugging depth', () => {
+  const simple = estimateHeuristic({ text: '修复 src/app.ts 的登录问题' }, LIMITS)
+  const heavy = estimateHeuristic({
+    text: '修复 src/app.ts 的登录问题：复现堆栈、查看日志、定位根因，写 37 个测试点，并反复运行全部测试和构建后再跑一遍',
+  }, LIMITS)
+  assert.ok(heavy.seconds > simple.seconds + 60)
+  assert.ok(heavy.seconds >= 180)
+  assert.equal(estimateHeuristic({ text: '修复 src/app.ts 的登录问题' }, LIMITS).seconds, simple.seconds)
+})
+
+test('engine: early reset is within 10 seconds, auto-only, single-use, and race-safe', async () => {
+  const start = 5_000_000
+  const { engine } = engineWith({}, { now: start })
+  const a = agent('reset-ok')
+  await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
+  const begun = engine.beginReset('reset-ok', start + 9_999)
+  assert.equal(begun.ok, true)
+  const finished = engine.finishReset('reset-ok', begun.token, { seconds: 180, confidence: 'high' }, start + 10_000)
+  assert.equal(finished.ok, true)
+  assert.equal(finished.seconds, 180)
+  const state = engine.states.get('reset-ok')
+  assert.equal(state.startedAt, start + 10_000)
+  assert.equal(state.deadlineAt, start + 190_000)
+  assert.equal(state.method, 'api')
+  assert.equal(state.resetUsed, true)
+  assert.equal(engine.beginReset('reset-ok', start + 10_001).reason, 'reset_used')
+
+  const late = agent('reset-late')
+  await engine.processStep(payload(late, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
+  assert.equal(engine.beginReset('reset-late', start + 10_001).reason, 'reset_window_closed')
+
+  const manual = agent('reset-manual')
+  await engine.processStep(payload(manual, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
+  engine.adjustBudget('reset-manual', { action: 'set', seconds: 60 }, start + 1_000, '中文')
+  assert.equal(engine.beginReset('reset-manual', start + 2_000).reason, 'fixed_by_user')
+
+  const race = agent('reset-race')
+  await engine.processStep(payload(race, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
+  const pending = engine.beginReset('reset-race', start + 2_000)
+  assert.equal(pending.ok, true)
+  engine.adjustBudget('reset-race', { action: 'extend', seconds: 60 }, start + 3_000, '中文')
+  const stale = engine.finishReset('reset-race', pending.token, { seconds: 300 }, start + 4_000)
+  assert.equal(stale.ok, false)
+  assert.equal(stale.reason, 'state_changed')
+  assert.equal(engine.states.get('reset-race').budgetMs, 70_000)
+})
+
+test('reset prompt requires all main context and ignores injected timer notices', () => {
+  const prompt = buildResetPrompt({ limits: LIMITS })
+  assert.match(prompt.system, /complete current context of the main agent/)
+  assert.match(prompt.system, /Ignore any earlier time-limit, countdown, budget-adjustment, or reset notices/)
+  assert.match(prompt.system, /dozens of tests plus repeated command\/build runs 4-15 min/)
+  assert.match(prompt.system, /Return exactly one JSON object/)
+  assert.match(prompt.user, /Re-estimate/)
+})
+
+test('reset tool: no parameters, auxiliary route, full main context, one reset per task', async () => {
+  let tool
+  const disposers = []
+  const handlers = new Map()
+  const llm = fakeLlm([
+    { type: 'text-delta', index: 0, text: '{"seconds": 240, "confidence": "high", "reason": "Many tests and commands remain."}' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ])
+  const ctx = {
+    on(event, handler) {
+      handlers.set(event, handler)
+      return () => handlers.delete(event)
+    },
+    effect(factory) {
+      const dispose = factory()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return () => {}
+    },
+    get(name) {
+      if (name === 'tools') {
+        return {
+          register(definition) {
+            tool = definition
+            return () => {
+              if (tool === definition) tool = undefined
+            }
+          },
+        }
+      }
+      if (name === 'llm') return llm
+      return undefined
+    },
+    logger: { warn() {} },
+  }
+  apply(ctx, { estimator: 'heuristic', language: 'auto', apiTimeoutMs: 1000 })
+  assert.equal(tool?.name, 'reset_time_budget')
+  assert.deepEqual(tool.parameters, { type: 'object', properties: {}, additionalProperties: false })
+  assert.equal(tool.host, 'independent')
+  assert.match(tool.description, /only within 10 seconds of task start/)
+  assert.match(tool.description, /complete context currently visible/)
+
+  const a = agent('reset-tool')
+  a.model = { current: () => ({ provider: 'aux-provider', model: 'aux-model' }) }
+  const context = [
+    { id: 'sys', role: 'system', content: [{ type: 'text', text: 'Original system instructions' }] },
+    { id: 'u1', role: 'user', content: [{ type: 'text', text: 'Build a feature with 37 tests' }], source: { kind: 'user' } },
+    { id: 'as1', role: 'assistant', content: [{ type: 'tool-call', id: 'call-1', name: 'read_file', arguments: '{"path":"a.js"}' }] },
+    { id: 'tr1', role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: 'full tool output' }] },
+  ]
+  for (const message of context) a.session.push(message)
+  await handlers.get('agent/pre-step')(payload(a, [human('开发这个功能并写测试')]), async () => enter())
+
+  const result = await tool.execute({}, { agent: a, signal: new AbortController().signal })
+  assert.equal(result.ok, true)
+  assert.equal(result.seconds, 240)
+  assert.equal(llm.calls.length, 1)
+  const call = llm.calls[0]
+  assert.equal(call.provider, 'aux-provider')
+  assert.equal(call.model, 'aux-model')
+  assert.equal(call.purpose, 'token-sense-estimate')
+  assert.equal(call.messages.length, context.length + 1)
+  for (let index = 0; index < context.length; index++) {
+    assert.deepEqual(call.messages[index], context[index])
+  }
+  assert.match(call.messages[context.length].content[0].text, /Re-estimate/)
+  assert.match(call.system, /Ignore any earlier time-limit/)
+  assert.match(call.system, /dozens of tests/)
+
+  const again = await tool.execute({}, { agent: a, signal: new AbortController().signal })
+  assert.equal(again.ok, false)
+  assert.equal(again.reason, 'reset_used')
+  assert.equal(llm.calls.length, 1)
+  for (const dispose of disposers) dispose()
 })

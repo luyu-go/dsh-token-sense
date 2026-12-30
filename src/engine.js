@@ -5,6 +5,8 @@ import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, bui
 import { MODE_FACTORS, normalizeMode, scaleForMode } from './modes.js'
 import { parseTimeCommand } from './time-command.js'
 
+export const RESET_WINDOW_MS = 10_000
+
 function sessionOf(agent) {
   return agent?.session
 }
@@ -211,6 +213,7 @@ export class TaskSenseEngine {
         method: 'manual',
         mode: this.currentMode(),
         fallback: false,
+        resetLocked: true,
         language,
         lastBucket: 0,
         reminderCount: 0,
@@ -225,6 +228,9 @@ export class TaskSenseEngine {
       state.deadlineAt = state.startedAt + budgetMs
       state.language = language
       state.lastBucket = Math.floor(Math.max(0, now - state.startedAt) / intervalMs)
+      // A manual adjustment invalidates any auxiliary re-estimate in flight.
+      delete state.resetToken
+      state.resetLocked = true
     }
 
     return buildAdjustmentMessage({
@@ -364,6 +370,69 @@ export class TaskSenseEngine {
     if (pending === undefined) return []
     this.pending.delete(key)
     return pending
+  }
+
+  /**
+   * Allow one auxiliary-model re-estimate within the first 10 seconds of an
+   * automatically estimated task. The returned token guards against a newer
+   * human task, manual adjustment, or completion racing the async model call.
+   */
+  beginReset(key, now = this.now()) {
+    const state = this.states.get(key)
+    if (state === undefined) {
+      return { ok: false, reason: 'no_active_budget', message: 'There is no active time budget to reset.' }
+    }
+    if (state.method === 'manual' || state.method === 'preset' || state.resetLocked === true) {
+      return { ok: false, reason: 'fixed_by_user', message: 'This budget was set manually or by a preset; it cannot be reset by the model.' }
+    }
+    if (state.resetUsed === true) {
+      return { ok: false, reason: 'reset_used', message: 'This task already used its one early time-budget reset. Keep working within it.' }
+    }
+    const elapsedMs = now - state.startedAt
+    if (elapsedMs < 0 || elapsedMs > RESET_WINDOW_MS) {
+      return { ok: false, reason: 'reset_window_closed', message: 'The 10-second reset window has closed. Keep the current budget and continue the task.' }
+    }
+    if (state.resetToken !== undefined) {
+      return { ok: false, reason: 'reset_in_flight', message: 'A time-budget reset is already in progress.' }
+    }
+    const token = Symbol('token-sense-reset')
+    state.resetToken = token
+    return { ok: true, token }
+  }
+
+  /** Release an in-flight reset token after failure without changing the budget. */
+  cancelReset(key, token) {
+    const state = this.states.get(key)
+    if (state !== undefined && state.resetToken === token) delete state.resetToken
+  }
+
+  /**
+   * Commit an auxiliary re-estimate if the task is still the same auto-estimated
+   * budget. A new budget starts now and counts as the task's single reset.
+   */
+  finishReset(key, token, estimate, now = this.now()) {
+    const state = this.states.get(key)
+    if (state === undefined || state.resetToken !== token) {
+      return { ok: false, reason: 'state_changed', message: 'The time budget changed while it was being re-estimated; the newer setting was kept.' }
+    }
+    delete state.resetToken
+    if (!estimate || !Number.isFinite(estimate.seconds) || estimate.seconds <= 0) {
+      return { ok: false, reason: 'invalid_estimate', message: 'The auxiliary model returned no usable estimate; the original budget was kept.' }
+    }
+    const limits = { minSeconds: this.config.minSeconds, maxSeconds: this.config.maxSeconds }
+    const mode = this.currentMode()
+    const seconds = Math.round(scaleForMode(estimate.seconds, mode, limits))
+    const budgetMs = seconds * 1000
+    state.startedAt = now
+    state.deadlineAt = now + budgetMs
+    state.budgetMs = budgetMs
+    state.method = 'api'
+    state.mode = mode
+    state.fallback = estimate.fallback === true
+    state.lastBucket = 0
+    state.reminderCount = 0
+    state.resetUsed = true
+    return { ok: true, seconds, message: `Time budget re-estimated to ${formatDuration(seconds)} starting now.` }
   }
 
   /** Remove one session's timing state when its Agent is disposed. */

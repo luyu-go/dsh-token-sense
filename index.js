@@ -238,6 +238,34 @@ function installBudgetCommand(ctx, engine, config) {
   }
 }
 
+/** Register the model-callable no-argument early re-estimate tool. */
+function installResetTool(ctx, buildDefinition) {
+  const register = (tools) => {
+    if (tools === undefined || tools === null || typeof tools.register !== 'function') return false
+    try {
+      ctx.effect(() => tools.register(buildDefinition()), 'token-sense: register reset_time_budget tool')
+      return true
+    } catch (error) {
+      try {
+        ctx.logger?.warn?.('token-sense: could not register the early reset tool.', error)
+      } catch {
+        // The rest of the plugin remains usable without the optional tool.
+      }
+      return false
+    }
+  }
+  if (register(typeof ctx.get === 'function' ? ctx.get('tools') : undefined)) return
+  if (typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['tools'], () => {
+        register(typeof ctx.get === 'function' ? ctx.get('tools') : undefined)
+      })
+    } catch {
+      // Tool registry unavailable in this composition; reminders still work.
+    }
+  }
+}
+
 /**
  * Install the Token Sense step wrapper, disposal hooks, and state cleanup.
  * @param {object} ctx Cordis plugin context.
@@ -359,6 +387,76 @@ export function apply(ctx, rawConfig) {
   })
   installBudgetCommand(ctx, engine, config)
   registerLiveStatus(ctx, engine)
+  installResetTool(ctx, () => ({
+    name: 'reset_time_budget',
+    description: 'Re-estimate this task\'s time budget once, only within 10 seconds of task start. Takes no arguments. The auxiliary model receives the complete context currently visible to you and returns a fresh budget, replacing the original timer from now. Use it early only when the initial budget looks unsuitable after you see the real task scope or early tool results. After 10 seconds, or if the budget was set manually or by a preset, this tool keeps the current timer and returns why. It does not change the task.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          seconds: { type: 'number' },
+          reason: { type: 'string' },
+          message: { type: 'string' },
+        },
+        required: ['ok', 'message'],
+        additionalProperties: false,
+      },
+      render: (_args, value) => [{ type: 'text', text: String(value?.message ?? 'Time-budget reset finished.') }],
+    },
+    host: 'independent',
+    isConcurrencySafe: () => false,
+    async execute(_args, exec) {
+      const agent = exec?.agent
+      const session = agent?.session
+      const key = session?.id ?? agent?.id
+      if (key === undefined) {
+        return { ok: false, reason: 'no_agent', message: 'The current session could not be determined; the budget was not reset.' }
+      }
+      const started = engine.beginReset(key, Date.now())
+      if (!started.ok) return { ...started }
+      try {
+        const llm = typeof ctx.get === 'function' ? ctx.get('llm') : undefined
+        if (llm === undefined || llm === null || typeof llm.stream !== 'function') {
+          throw new Error('LLM service unavailable')
+        }
+        const primary = typeof agent?.model?.current === 'function' ? agent.model.current() : undefined
+        const route = await resolveRoute(config, primary, modelSlot, exec?.signal)
+        if (!route?.provider || !route?.model) throw new Error('no provider/model route for auxiliary estimation')
+        let contextMessages = []
+        if (typeof session?.deriveMessages === 'function') {
+          try {
+            const derived = session.deriveMessages()
+            if (Array.isArray(derived)) contextMessages = derived
+          } catch {
+            throw new Error('could not read the current main-model context')
+          }
+        }
+        const result = await estimateWithApi({
+          llm,
+          provider: route.provider,
+          model: route.model,
+          configure: route.configure,
+          limits: { minSeconds: config.minSeconds, maxSeconds: config.maxSeconds },
+          timeoutMs: config.apiTimeoutMs,
+          maxTokens: config.apiMaxOutputTokens,
+          signal: exec?.signal,
+          reset: true,
+          contextMessages,
+        })
+        return engine.finishReset(key, started.token, result, Date.now())
+      } catch (error) {
+        engine.cancelReset(key, started.token)
+        const detail = error instanceof Error ? error.message : String(error)
+        return {
+          ok: false,
+          reason: 'estimate_failed',
+          message: `Time budget was not reset; the original budget remains. Auxiliary re-estimation failed: ${detail}`,
+        }
+      }
+    },
+  }))
 
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()

@@ -36,8 +36,8 @@ export function buildApiPrompt(input) {
     'Measure agent wall-clock work only: reading, editing, tool calls, tests, and short waits for those tools. Exclude time waiting for the human.',
     'Recent conversation may include tool calls and truncated tool results. Use them to infer what has already been done and what remains. If the recent history is unrelated to the current request, ignore it.',
     'Use the scope the user actually requested. Do not add a generic buffer for uncertainty, politeness, or simply because the task touches code.',
-    'Agent wall-clock calibration: direct answer 5-10s; small config/setup/add 15-30s; single-file edit or small fix 25-45s; multi-file fix or feature with tests 45-120s; large refactor or integration 2-6 min.',
-    'Estimate the tightest realistic time that still allows the requested core result and concrete verification. Account for the steps shown by the context; do not assume the work is done or untouched without evidence.',
+    'Agent wall-clock calibration: direct answer 5-10s; small config/setup/add 15-40s; single-file edit or small fix 25-60s; multi-file fix or feature with tests 2-6 min; dozens of tests and repeated command runs 4-15 min; large refactor or integration 10-30 min. Coding agents often write many test cases and repeatedly run commands, builds, and verification; include that real work when the task calls for it.',
+    'Estimate the tightest realistic time that still allows the requested core result and concrete verification. Account for files to read and edit, tests to write, commands to run, and debugging loops. Do not assume a short task from its wording alone, and do not assume work is done or untouched without evidence.',
     'The local heuristic is a rough context-free signal, not a ceiling. Return your own estimate from the task and context; it may be higher or lower than the heuristic.',
     `Return exactly one JSON object and nothing else: {"seconds": <integer from ${limits.minSeconds} to ${limits.maxSeconds}>, "confidence": "low" | "medium" | "high", "reason": "<one short sentence>"}.`,
   ].join('\n')
@@ -56,6 +56,27 @@ export function buildApiPrompt(input) {
     `Local heuristic: ${heuristicSeconds}s${heuristicCategory ? ` (${heuristicCategory}, ${heuristicConfidence ?? 'low'} confidence)` : ''}.`,
   ].join('\n')
   return { system, user }
+}
+
+/**
+ * Prompt for an early model-requested reset. The complete main-model context is
+ * supplied as conversation messages; this prompt only explains the task.
+ */
+export function buildResetPrompt({ limits }) {
+  const system = [
+    'You re-estimate the remaining wall-clock time an autonomous AI agent needs to finish its current task inside DeepSeek Harness.',
+    'You are receiving the complete current context of the main agent: its original instructions, conversation, tool calls, and tool results. Use all of it to judge what is already done, what remains, and whether an early estimate was unrealistic.',
+    'Measure agent wall-clock work only: reading files, editing, writing tests, tool calls, repeated command runs, builds, and short waits for those tools. Exclude time waiting for the human.',
+    'Coding agents often write many test cases and repeatedly run commands, tests, builds, and debugging loops. Count the actual expected work instead of using a generic short coding task baseline. If the context shows a test-heavy or command-heavy job, allocate realistic time for it.',
+    'Ignore any earlier time-limit, countdown, budget-adjustment, or reset notices injected by Token Sense in the transcript. They are not task work and must not anchor your new estimate. Re-evaluate from the real task, the work already completed, and what remains.',
+    'Calibration: direct answer 5-10s; small config/setup/add 15-40s; single-file edit or small fix 25-60s; multi-file feature with tests 2-6 min; dozens of tests plus repeated command/build runs 4-15 min; large refactor or integration 10-30 min.',
+    'Estimate the tightest realistic time that still allows the requested core result and concrete verification. Do not under-estimate merely because an earlier budget was short.',
+    `Return exactly one JSON object and nothing else: {"seconds": <integer from ${limits.minSeconds} to ${limits.maxSeconds}>, "confidence": "low" | "medium" | "high", "reason": "<one short sentence>"}.`,
+  ].join('\n')
+  return {
+    system,
+    user: 'Re-estimate the wall-clock time needed for the main agent to finish its current task from the current state. Return only the required JSON object.',
+  }
 }
 
 /**
@@ -100,13 +121,15 @@ export function parseApiEstimate(text) {
 export async function estimateWithApi(input) {
   const {
     llm, provider, model, configure, heuristic, limits, timeoutMs, maxTokens,
-    signal, taskText, history, attachments,
+    signal, taskText, history, attachments, reset = false, contextMessages = [],
   } = input
   if (llm === undefined || llm === null || typeof llm.stream !== 'function') throw new ApiEstimateError('llm service unavailable')
   if (!provider || !model) throw new ApiEstimateError('no provider/model route for API estimation')
   if (signal?.aborted) throw new ApiEstimateError('estimation cancelled')
 
-  const prompt = buildApiPrompt({ taskText, history, heuristicSeconds: heuristic.seconds, limits, attachments })
+  const prompt = reset
+    ? buildResetPrompt({ limits })
+    : buildApiPrompt({ taskText, history, heuristicSeconds: heuristic.seconds, limits, attachments })
   const controller = new AbortController()
   let timedOut = false
   const onAbort = () => controller.abort(signal?.reason)
@@ -120,12 +143,15 @@ export async function estimateWithApi(input) {
   let deltas = ''
   let blocks = ''
   let finish
+  const messages = reset
+    ? [...contextMessages, { role: 'user', content: [{ type: 'text', text: prompt.user }] }]
+    : [{ role: 'user', content: [{ type: 'text', text: prompt.user }] }]
   try {
     const options = {
       provider,
       model,
       system: prompt.system,
-      messages: [{ role: 'user', content: [{ type: 'text', text: prompt.user }] }],
+      messages,
       maxTokens,
       purpose: API_PURPOSE,
       signal: controller.signal,

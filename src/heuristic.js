@@ -107,6 +107,12 @@ const UNCERTAINTY = [
   /不确定|可能|尽量准确|权衡|\bunclear\b|\bmaybe\b|\bperhaps\b|\btrade[- ]?offs?\b/i,
 ]
 const VERIFY = /测试|验证|确保|回归|覆盖率|\btest(?:s|ing)?\b|\bverify|\bensure\b|\bregression\b|\bcoverage\b|\blint\b|\btypecheck\b/i
+// Workloads with an explicit case count or repeated verification are much
+// heavier than a generic "add tests" phrase. These only match concrete counts
+// or repeated-run wording, so existing short-task baselines stay stable.
+const TEST_UNIT_RE = /(\d{1,4})\s*(?:个|条|项|组)?\s*(?:单元测试|测试点|测试用例|回归测试|用例|tests?|test cases?|specs?)/gi
+const VERIFY_LOOP_RE = /反复(?:测试|运行|执行|验证|排查|调试|修改)|多次(?:测试|运行|执行|验证|重试)|重跑|再跑一?[遍次]|逐轮(?:测试|验证)|跑完[^，。！？\n]{0,12}(?:再|后又?)(?:跑|测试|验证)|(?:full )?test suite|(?:run|rerun) (?:all |the )?tests again|repeated(?:ly)? (?:test|run|verify|retry)|multiple (?:test )?(?:runs|rounds)|lint[^。\n]{0,12}(?:build|test|typecheck)|build[^。\n]{0,12}(?:test|lint)/gi
+const DEBUG_DEPTH_RE = /堆栈|栈跟踪|stack ?trace|日志|\blogs?\b|复现|重现|偶发|定位|根因|race condition|flaky|intermittent|(?:多|几)(?:次|轮)重试|multiple attempts/gi
 
 function count(pattern, text) {
   return [...text.matchAll(pattern)].length
@@ -248,6 +254,19 @@ export function estimateHeuristic(input, limits) {
   extraSeconds += Math.min(20, attachments.files * 5)
   const codeBlocks = Math.min(3, Math.floor(count(/```/g, text) / 2))
   extraSeconds += codeBlocks * 8
+  // Explicit test-case counts forecast writing and running many tests.
+  let declaredTests = 0
+  for (const match of text.matchAll(TEST_UNIT_RE)) {
+    const value = Number(match[1])
+    if (Number.isFinite(value) && value > 0) declaredTests += Math.min(500, value)
+  }
+  if (declaredTests > 1) extraSeconds += Math.min(180, (declaredTests - 1) * 4)
+  const verifyLoops = count(VERIFY_LOOP_RE, text)
+  if (verifyLoops > 0) extraSeconds += Math.min(80, verifyLoops * 15)
+  const debugDepth = count(DEBUG_DEPTH_RE, text)
+  if (categories.some(item => item.name === 'fix') && debugDepth > 0) {
+    extraSeconds += Math.min(60, debugDepth * 10)
+  }
 
   const rawSeconds = base * multiplier + extraSeconds
   const seconds = clampSeconds(rawSeconds, limits)
