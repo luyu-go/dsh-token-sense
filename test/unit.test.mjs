@@ -1239,7 +1239,7 @@ test('bundle: declares the client entry and registers the Web budget control', (
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   assert.equal(pkg.dsh.client.immediately, true)
-  assert.equal(pkg.engines.dsh, '>=0.2.0-0 <0.5.0')
+  assert.equal(pkg.engines.dsh, '>=0.3.0-rc.4 <0.5.0-0 || >=0.4.0-0 <0.5.0-0')
   assert.equal(pkg.dependencies['@deepseek-ai/schemastery'], '~3.21.0')
   assert(pkg.files.includes('client.js'))
   assert(pkg.files.includes('src'))
