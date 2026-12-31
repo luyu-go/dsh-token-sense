@@ -124,14 +124,6 @@ export const STATUS_ROUTE = '/dsh-token-sense/status'
  * @returns {boolean} whether the route was installed.
  */
 export function registerStatusRoute(ctx, engine, now = Date.now) {
-  let webServer
-  try {
-    webServer = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
-    if (webServer === undefined) webServer = ctx.webServer
-  } catch {
-    webServer = ctx.webServer
-  }
-  if (webServer === undefined || webServer === null || typeof webServer.register !== 'function') return false
   const handler = (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, {
@@ -157,17 +149,44 @@ export function registerStatusRoute(ctx, engine, now = Date.now) {
       send(500, { ok: false, error: error instanceof Error ? error.message : String(error) })
     }
   }
-  try {
-    const register = () => webServer.register({ kind: 'exact', path: STATUS_ROUTE, handler })
-    if (typeof ctx.effect === 'function') ctx.effect(register, 'token-sense: read-only status route')
-    else register()
-    return true
-  } catch (error) {
+  const mount = (webServer, scope = ctx) => {
+    if (webServer === undefined || webServer === null || typeof webServer.register !== 'function') return false
     try {
-      ctx.logger?.warn?.('token-sense: read-only status route unavailable.', error)
-    } catch {
-      // Logging must not block the Host plugin.
+      const register = () => webServer.register({ kind: 'exact', path: STATUS_ROUTE, handler })
+      if (typeof scope.effect === 'function') scope.effect(register, 'token-sense: read-only status route')
+      else register()
+      return true
+    } catch (error) {
+      try {
+        ctx.logger?.warn?.('token-sense: read-only status route unavailable.', error)
+      } catch {
+        // Logging must not block the Host plugin.
+      }
+      return false
     }
-    return false
   }
+  // Cordis requires declaring the optional webServer service through inject;
+  // reading ctx.webServer directly fails plugin activation.
+  if (typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['webServer'], (scope) => {
+        mount(scope?.webServer, scope)
+      })
+      return true
+    } catch (error) {
+      try {
+        ctx.logger?.warn?.('token-sense: read-only status route unavailable.', error)
+      } catch {
+        // Logging must not block the Host plugin.
+      }
+      return false
+    }
+  }
+  let webServer
+  try {
+    webServer = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
+  } catch (error) {
+    webServer = undefined
+  }
+  return mount(webServer)
 }

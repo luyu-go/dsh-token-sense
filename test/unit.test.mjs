@@ -1523,6 +1523,47 @@ test('remote: read-only HTTP status route returns snapshots without command hist
   assert.equal(rejected.json.ok, false)
 })
 
+test('remote: status route never touches undeclared ctx properties (Cordis inject safety)', () => {
+  let route
+  const ctx = new Proxy({
+    get(name) {
+      return name === 'webServer' ? { register(value) { route = value; return () => { route = undefined } } } : undefined
+    },
+    effect(factory) { factory(); return () => {} },
+    logger: { warn() {} },
+  }, {
+    get(target, prop, receiver) {
+      if (prop === 'webServer') throw new Error('cannot get property "webServer" without inject')
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+  const engine = { snapshotState() { return { active: false, budgetMs: 0, serverNow: 1 } } }
+  assert.equal(registerStatusRoute(ctx, engine, () => 1), true)
+  assert.equal(route.path, STATUS_ROUTE)
+})
+
+test('remote: status route registers through ctx.inject when Cordis requires declared services', () => {
+  let route
+  let injected
+  const ctx = new Proxy({
+    inject(names, callback) {
+      injected = names
+      callback({ webServer: { register(value) { route = value; return () => { route = undefined } } }, effect(factory) { factory(); return () => {} } })
+    },
+    effect(factory) { factory(); return () => {} },
+    logger: { warn() {} },
+  }, {
+    get(target, prop, receiver) {
+      if (prop === 'webServer') throw new Error('cannot get property "webServer" without inject')
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+  const engine = { snapshotState() { return { active: false, budgetMs: 0, serverNow: 1 } } }
+  assert.equal(registerStatusRoute(ctx, engine, () => 1), true)
+  assert.deepEqual(injected, ['webServer'])
+  assert.equal(route.path, STATUS_ROUTE)
+})
+
 test('heuristic: lookup tasks get query time instead of the 10s quick-answer box', () => {
   for (const q of ['已经有现成的了吗', '有同类现成工具吗', '查一下 npm 上有没有现成的插件', '帮我看看 GitHub 上有哪些类似项目', '搜索一下现成方案']) {
     const result = estimateHeuristic({ text: q }, LIMITS)
