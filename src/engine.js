@@ -63,15 +63,12 @@ export class TaskSenseEngine {
   calibrationFactor(category) {
     const samples = this.calibrations.get(category)
     if (!samples || samples.length === 0) return 1
-    // Asymmetric EWMA: overrunning is strong evidence that the budget was too
-    // small, while finishing early may simply mean the model ignored a loose
-    // limit. Raise quickly, lower slowly, and never collapse below 0.7x.
+    // Tighten-only, compounding: every recorded task shrinks the category's
+    // next allowance (floor 0.5x). Overrunning never raises a budget; each
+    // miss is the concrete penalty on later tasks of the same kind.
     let factor = 1
-    for (const ratio of samples.slice(-8)) {
-      const alpha = ratio > 1 ? 0.5 : 0.15
-      factor += alpha * (ratio - factor)
-    }
-    return Math.min(2.5, Math.max(0.7, factor))
+    for (const shrink of samples.slice(-8)) factor *= shrink
+    return Math.max(0.5, Math.min(1, factor))
   }
 
   /** Record the real duration of a finished automatic task for future calibration. */
@@ -83,9 +80,14 @@ export class TaskSenseEngine {
     const budgetSeconds = state.budgetMs / 1000
     const actualSeconds = (now - state.startedAt) / 1000
     if (!category || !Number.isFinite(actualSeconds) || actualSeconds < 5 || budgetSeconds <= 0) return
-    const ratio = Math.min(4, Math.max(0.25, actualSeconds / budgetSeconds))
+    const rawRatio = actualSeconds / budgetSeconds
+    // Overrunning is the concrete penalty on later tasks of the same category:
+    // each miss shrinks their allowances by 20% (compounding, floor 0.5x).
+    // Early completion tightens by at most 10% so one unusually quick run
+    // cannot collapse the box. The current task is never affected.
+    const shrink = rawRatio >= 1 ? 0.8 : Math.min(1, Math.max(0.9, rawRatio))
     const samples = this.calibrations.get(category) ?? []
-    samples.push(ratio)
+    samples.push(shrink)
     if (samples.length > 8) samples.shift()
     this.calibrations.set(category, samples)
   }
@@ -111,6 +113,12 @@ export class TaskSenseEngine {
       const text = human.map(textOf).filter(Boolean).join('\n\n')
       const command = parseTimeCommand(text)
       if (command !== undefined) return this.adjustBudget(key, command, now, text)
+      // Any real user message claimed while a budget is still active is a
+      // mid-task interjection: it refines the running task and must not
+      // restart or extend the clock. A finished task clears its state when the
+      // Agent goes idle, so the next new task begins without a state here.
+      const current = this.states.get(key)
+      if (current !== undefined) return undefined
       // A queued UI confirmation belongs to the task being replaced, not the new one.
       this.pending.delete(key)
       const attachments = attachmentCounts(human)

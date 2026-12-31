@@ -64,8 +64,8 @@ export function buildInitialMessage(input) {
   const { language, budgetSeconds } = input
   const limit = formatDuration(budgetSeconds)
   return language === 'zh'
-    ? createUserNotice(`用户要求：${limit} 内完成。超时不要自行结束任务。`, `用户要求 ${limit} 内完成；超时不要自行结束任务`)
-    : createUserNotice(`User requirement: Finish this task in ${limit}. Do not end the task on timeout.`, `Finish in ${limit}; do not end on timeout`)
+    ? createUserNotice(`用户强烈要求：${limit} 内完成。按这个时间压缩工作量：删减不必要的测试、重复验证和额外探索，只保留核心功能；超时会收紧后续同类任务的时间额度（不影响本任务）。`, `用户要求 ${limit} 内完成`)
+    : createUserNotice(`The user strongly requires finishing within ${limit}. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. Overrunning tightens the time allowance for later tasks of this kind (this task is unaffected).`, `Finish within ${limit}`)
 }
 
 /**
@@ -82,12 +82,14 @@ export function buildCountdownMessage(input) {
   if (remainingSeconds === 0) return undefined
   if (language === 'zh') {
     return createUserNotice(
-      urgent ? `用户要求：只剩 ${remaining}。` : `用户要求：还剩 ${remaining}。`,
+      urgent
+        ? `用户强烈要求：只剩 ${remaining}。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；超时会收紧后续任务时间额度。`
+        : `用户强烈要求：还剩 ${remaining}。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；超时会收紧后续任务时间额度。`,
       urgent ? `只剩 ${remaining}` : `还剩 ${remaining}`,
     )
   }
   return createUserNotice(
-    `User requirement: ${remaining} left.`,
+    `The user strongly requires finishing in ${remaining} left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; overrunning tightens later task allowances.`,
     `${remaining} left`,
   )
 }
