@@ -63,15 +63,22 @@ export class TaskSenseEngine {
   calibrationFactor(category) {
     const samples = this.calibrations.get(category)
     if (!samples || samples.length === 0) return 1
-    const ratios = samples.slice(-6)
-    // One prior observation at 1.0 prevents a single unusual task from dominating.
-    const average = (1 + ratios.reduce((sum, ratio) => sum + ratio, 0)) / (1 + ratios.length)
-    return Math.min(3, Math.max(0.6, average))
+    // Asymmetric EWMA: overrunning is strong evidence that the budget was too
+    // small, while finishing early may simply mean the model ignored a loose
+    // limit. Raise quickly, lower slowly, and never collapse below 0.7x.
+    let factor = 1
+    for (const ratio of samples.slice(-8)) {
+      const alpha = ratio > 1 ? 0.5 : 0.15
+      factor += alpha * (ratio - factor)
+    }
+    return Math.min(2.5, Math.max(0.7, factor))
   }
 
   /** Record the real duration of a finished automatic task for future calibration. */
   recordDuration(state, now) {
     if (!state || state.method === 'manual' || state.method === 'preset') return
+    // A user-adjusted budget no longer reflects estimate quality.
+    if (state.userAdjusted === true) return
     const category = state.category
     const budgetSeconds = state.budgetMs / 1000
     const actualSeconds = (now - state.startedAt) / 1000
@@ -79,7 +86,7 @@ export class TaskSenseEngine {
     const ratio = Math.min(4, Math.max(0.25, actualSeconds / budgetSeconds))
     const samples = this.calibrations.get(category) ?? []
     samples.push(ratio)
-    if (samples.length > 12) samples.shift()
+    if (samples.length > 8) samples.shift()
     this.calibrations.set(category, samples)
   }
 
@@ -161,6 +168,8 @@ export class TaskSenseEngine {
         mode,
         category,
         calibration,
+        resetArmedAt: injectedAt,
+        userAdjusted: false,
         fallback: estimate.fallback === true,
         language: pickLanguage(this.config.language, text),
         lastBucket: Math.floor(Math.max(0, injectedAt - now) / intervalMs),
@@ -262,6 +271,7 @@ export class TaskSenseEngine {
       // A manual adjustment invalidates any auxiliary re-estimate in flight.
       delete state.resetToken
       state.resetLocked = true
+      state.userAdjusted = true
     }
 
     return buildAdjustmentMessage({
@@ -435,7 +445,10 @@ export class TaskSenseEngine {
     if (state.resetUsed === true) {
       return { ok: false, reason: 'reset_used', message: 'This task already used its one early time-budget reset. Keep working within it.' }
     }
-    const elapsedMs = now - state.startedAt
+    // The window opens when the initial budget reaches the model, so slow
+    // estimation latency does not consume the model's chance to re-estimate.
+    const armedAt = state.resetArmedAt ?? state.startedAt
+    const elapsedMs = now - armedAt
     if (elapsedMs < 0 || elapsedMs > RESET_WINDOW_MS) {
       return { ok: false, reason: 'reset_window_closed', message: 'The 10-second reset window has closed. Keep the current budget and continue the task.' }
     }

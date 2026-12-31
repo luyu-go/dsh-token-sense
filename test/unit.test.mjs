@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
 import { Config, apply } from '../index.js'
-import { ApiEstimateError, buildApiPrompt, buildResetPrompt, estimateWithApi, parseApiEstimate } from '../src/api.js'
+import { ApiEstimateError, apiFloorSeconds, buildApiPrompt, buildResetPrompt, estimateWithApi, parseApiEstimate } from '../src/api.js'
 import { DEFAULT_CONFIG, normalizeConfig } from '../src/config.js'
 import { TaskSenseEngine, attachmentCounts, isHumanMessage, isSubagent } from '../src/engine.js'
 import { estimateHeuristic } from '../src/heuristic.js'
@@ -399,7 +399,10 @@ test('API prompt bounds task and history text and includes heuristic/attachment 
   assert.match(prompt.system, /Return exactly one JSON object/)
   assert.ok(prompt.user.length < 9000)
   assert.match(prompt.user, /Attachments: 1 image\(s\), 2 file\(s\)/)
-  assert.match(prompt.user, /Local heuristic: 300s/)
+  // The raw heuristic number must not be sent as an anchor for the model.
+  assert.doesNotMatch(prompt.user, /Local heuristic|\b300s\b/)
+  assert.match(prompt.user, /Task category hint/)
+  assert.match(prompt.system, /choose the larger one/)
 })
 
 function fakeLlm(chunks, failure) {
@@ -908,6 +911,58 @@ test('engine: completed task durations calibrate the next automatic estimate', a
   assert.equal(engine.calibrations.get('build').length, 1)
 })
 
+test('engine: calibration raises quickly on overrun, lowers slowly on early finish, ignores user-edited budgets', async () => {
+  const start = 3_500_000
+  const { engine, setNow } = engineWith({}, { now: start })
+  // One overrun of 2x brings the factor to 1.5 with the asymmetric EWMA.
+  const a = agent('asym')
+  const task = '开发一个数据导出功能并完成测试'
+  await engine.processStep(payload(a, [human(task)]), enter())
+  const base = engine.states.get(a.id).budgetMs / 1000
+  setNow(start + base * 2000)
+  engine.finishTask(a, start + base * 2000)
+  const raised = engine.calibrationFactor('build')
+  assert.equal(raised, 1.5)
+
+  // One early finish (ratio 0.25) lowers the factor gently, not to 0.6.
+  await engine.processStep(payload(a, [human(task)]), enter())
+  setNow(start + base * 2000 + 10_000)
+  engine.finishTask(a, start + base * 2000 + 10_000)
+  const lowered = engine.calibrationFactor('build')
+  assert(lowered > 1.2 && lowered < raised)
+
+  // A manual change on an otherwise automatic budget marks that task user-adjusted,
+  // so its actual duration is not used as estimate-quality evidence.
+  await engine.processStep(payload(a, [human(task)]), enter())
+  engine.adjustBudget(a.id, { action: 'extend', seconds: 60 }, start + 3_600_000)
+  const before = engine.calibrations.get('build').length
+  engine.finishTask(a, start + 3_600_000 + 5_000)
+  assert.equal(engine.calibrations.get('build').length, before)
+})
+
+test('engine: reset window starts when the budget reaches the model, not at task start', async () => {
+  const start = 4_500_000
+  let resolveEstimate
+  const pending = new Promise(resolve => { resolveEstimate = resolve })
+  const { engine, setNow } = engineWith({}, {
+    now: start,
+    estimateTask: async () => pending,
+  })
+  const a = agent('slow-estimate')
+  const resultPromise = engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
+  // Estimation takes 25s, so the model receives the budget at startedAt + 6s (simulated
+  // by a delayed clock) — here we verify the armed timestamp is the injection time.
+  setNow(start + 25_000)
+  resolveEstimate({ seconds: 120, method: 'api', confidence: 'high', fallback: false })
+  const notice = await resultPromise
+  assert.ok(notice)
+  const state = engine.states.get(a.id)
+  assert.equal(state.resetArmedAt, start + 25_000)
+  // 10.5s after the user message but only 0.5s after delivery is still inside the window.
+  setNow(start + 30_500)
+  assert.equal(engine.beginReset(a.id, start + 30_500).ok, true)
+})
+
 test('engine: status command returns the same live snapshot as the optional Remote channel', async () => {
   const start = 4_000_000
   const { engine, setNow } = engineWith({}, { now: start })
@@ -1071,7 +1126,36 @@ test('plugin apply: API estimation receives recent tool context and is trusted b
   assert.match(estimatorPrompt, /Tool: read: export function apply/)
   assert.match(llmCalls[0].system, /remaining wall-clock time/)
   assert.match(llmCalls[0].system, /tool calls and truncated tool results/)
-  assert.match(llmCalls[0].system, /not a ceiling/)
+  assert.match(llmCalls[0].system, /choose the larger one/)
+  assert.doesNotMatch(llmCalls[0].messages[0].content[0].text, /Local heuristic:/)
+})
+
+test('API floor protects engineering work from an absurdly short model answer', async () => {
+  const limits = { minSeconds: 5, maxSeconds: 900 }
+  assert.equal(apiFloorSeconds('build', limits), 90)
+  assert.equal(apiFloorSeconds('refactor', limits), 90)
+  assert.equal(apiFloorSeconds('fix', limits), 45)
+  assert.equal(apiFloorSeconds('optimize', limits), 45)
+  assert.equal(apiFloorSeconds('answer', limits), 5)
+  assert.equal(apiFloorSeconds('greeting', { minSeconds: 10, maxSeconds: 20 }), 10)
+
+  const llm = fakeLlm([
+    { type: 'text-delta', index: 0, text: '{"seconds": 15, "confidence": "high", "reason": "looks easy"}' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ])
+  const handlers = new Map()
+  const ctx = {
+    on(event, handler) { handlers.set(event, handler); return () => handlers.delete(event) },
+    effect(factory) { const dispose = factory(); return () => dispose?.() },
+    get(name) { return name === 'llm' ? llm : undefined },
+    logger: { warn() {} },
+  }
+  apply(ctx, { estimator: 'api', language: 'zh', apiTimeoutMs: 1000 })
+  const a = agent('api-floor')
+  const preStep = handlers.get('agent/pre-step')
+  const task = human('开发一个数据导出功能并完成测试')
+  const decided = await preStep(payload(a, [task]), async () => enter([task]))
+  assert.match(decided.messages[1].content[0].text, /用户要求：1m 30s 内完成。/)
 })
 
 test('plugin apply: the default heuristic mode makes no model call', async () => {

@@ -1,6 +1,6 @@
 /** Token Sense: task time budgets and countdown reminders for the main Agent. */
 
-import { ApiEstimateError, estimateWithApi } from './src/api.js'
+import { ApiEstimateError, apiFloorSeconds, estimateWithApi } from './src/api.js'
 import Schema from '@deepseek-ai/schemastery'
 
 import { normalizeConfig } from './src/config.js'
@@ -370,14 +370,18 @@ export function apply(ctx, rawConfig) {
         })
         // 0 means the API estimate is authoritative. A positive value is an
         // optional safety cap relative to the local heuristic.
+        const floor = apiFloorSeconds(input.heuristic.category, input.limits)
+        const floored = result.seconds < floor
+          ? { ...result, seconds: floor, confidence: 'low', reason: `${result.reason ?? ''} (raised to category floor)`.trim() }
+          : result
         if (config.apiMaxHeuristicMultiple > 0) {
           const cap = Math.max(
             input.limits.minSeconds,
             Math.min(input.limits.maxSeconds, Math.round((input.heuristic.seconds * config.apiMaxHeuristicMultiple) / 5) * 5),
           )
-          return { ...result, seconds: Math.min(result.seconds, cap), method: 'api', fallback: false }
+          return { ...floored, seconds: Math.min(floored.seconds, cap), method: 'api', fallback: false }
         }
-        return { ...result, method: 'api', fallback: false }
+        return { ...floored, method: 'api', fallback: false }
       } catch (error) {
         if (input.signal?.aborted) throw error
         if (!(error instanceof ApiEstimateError) || !error.message.includes('cancelled')) warnApi(error)

@@ -4,6 +4,19 @@ import { clampSeconds } from './heuristic.js'
 
 export const API_PURPOSE = 'token-sense-estimate'
 
+/**
+ * Deterministic lower bound for an API answer, by task category. It protects
+ * against an auxiliary model returning an absurdly short number for real
+ * engineering work; it never lowers a larger model estimate.
+ */
+export function apiFloorSeconds(category, limits) {
+  const raw = category === 'build' || category === 'refactor' ? 90
+    : category === 'fix' || category === 'optimize' ? 45
+      : category === 'research' || category === 'test' || category === 'review' ? 20
+        : 5
+  return Math.min(limits.maxSeconds, Math.max(limits.minSeconds, raw))
+}
+
 export class ApiEstimateError extends Error {
   constructor(message, options) {
     super(message, options)
@@ -39,7 +52,7 @@ export function buildApiPrompt(input) {
     'Agent wall-clock calibration: direct answer 5-10s; small config/setup/add 15-40s; single-file edit or small fix 25-60s; multi-file fix or feature with tests 2-6 min; dozens of tests and repeated command runs 4-15 min; large refactor or integration 10-30 min. Coding agents often write many test cases and repeatedly run commands, builds, and verification; include that real work when the task calls for it.',
     'For a complete feature in an existing codebase, count documentation updates, full test runs, build checks, git operations, and package publishing when the request calls for a shippable result. These routine release steps often move a request from a few minutes into the 8-15 minute range; do not estimate only the code-editing portion.',
     'Estimate the tightest realistic time that still allows the requested core result and concrete verification. Account for files to read and edit, tests to write, commands to run, and debugging loops. Do not assume a short task from its wording alone, and do not assume work is done or untouched without evidence.',
-    'The local heuristic is a rough context-free signal, not a ceiling. Return your own estimate from the task and context; it may be higher or lower than the heuristic.',
+    'Do not assume a short budget because the request is phrased briefly or casually. Independently judge the real remaining work; when genuinely uncertain between two numbers, choose the larger one so the task is not cut short, and mark confidence "low".',
     `Return exactly one JSON object and nothing else: {"seconds": <integer from ${limits.minSeconds} to ${limits.maxSeconds}>, "confidence": "low" | "medium" | "high", "reason": "<one short sentence>"}.`,
   ].join('\n')
 
@@ -54,7 +67,9 @@ export function buildApiPrompt(input) {
     trimText(taskText, 6000) || '(no text; see attachments)',
     '',
     `Attachments: ${attachments.images} image(s), ${attachments.files} file(s).`,
-    `Local heuristic: ${heuristicSeconds}s${heuristicCategory ? ` (${heuristicCategory}, ${heuristicConfidence ?? 'low'} confidence)` : ''}.`,
+    heuristicCategory
+      ? `Task category hint: ${heuristicCategory}. This label is uncalibrated context, not a time estimate; ignore it if the task text says otherwise.`
+      : 'Task category hint: none. Judge from the task and context alone.',
   ].join('\n')
   return { system, user }
 }
@@ -72,7 +87,7 @@ export function buildResetPrompt({ limits }) {
     'Ignore any earlier time-limit, countdown, budget-adjustment, or reset notices injected by Token Sense in the transcript. They are not task work and must not anchor your new estimate. Re-evaluate from the real task, the work already completed, and what remains.',
     'Calibration: direct answer 5-10s; small config/setup/add 15-40s; single-file edit or small fix 25-60s; multi-file feature with tests 2-6 min; dozens of tests plus repeated command/build runs 4-15 min; large refactor or integration 10-30 min.',
     'When the context shows a complete feature being implemented in an existing codebase with tests, documentation, git push, and package publishing, include all of those remaining steps. Such end-to-end work commonly takes 8-15 minutes in wall-clock time, including slow external tool output and registry waits.',
-    'Estimate the tightest realistic time that still allows the requested core result and concrete verification. Do not under-estimate merely because an earlier budget was short.',
+    'Estimate the tightest realistic time that still allows the requested core result and concrete verification. Do not under-estimate merely because an earlier budget was short. When genuinely uncertain between two numbers, choose the larger one and mark confidence "low".',
     `Return exactly one JSON object and nothing else: {"seconds": <integer from ${limits.minSeconds} to ${limits.maxSeconds}>, "confidence": "low" | "medium" | "high", "reason": "<one short sentence>"}.`,
   ].join('\n')
   return {
