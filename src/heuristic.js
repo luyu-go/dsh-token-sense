@@ -77,6 +77,11 @@ const META_ACTION = /(?:帮我|帮忙|请你?|麻烦你?|立即|马上|直接|�
 const SIMPLE_ADD = /添加|新增|增加|加上|加个|加一个|配置(?:一?下|个)?|设置(?:一?下|个)?|\badd\b|\binsert\b|\bconfigure\b|\bset up\b|\bcreate\b/i
 const COMPLEX_ADD = /数据库|\bdatabase\b|\boauth\b|登录|认证|授权|权限|\bauth(?:entication|orization)?\b|流式|\bstream(?:ing)?\b|并发|\bconcurren(?:cy|t)\b|缓存|\bcach(?:e|ing)\b|定时|\bschedu(?:le|ler)\b|持久化|\bpersist(?:ence|ent)\b|前端|\bfrontend\b|\bui\b|\breact\b|\bvue\b|后端|\bbackend\b|\bserver\b|\bcli\b|桌面|\bdesktop\b|\belectron\b|\bwebhook\b|\bmcp\b|重构|迁移|\brefactor|\bmigrat|\b(?:build|create|implement|develop|write)\b.*\bplugin\b|(?:开发|创建|实现|写).{0,8}(?:插件|plugin)/i
 const QUICK_WORDS = /简单|容易|快速|尽快|小改|只要|仅需|轻量|\bquick(?:ly)?\b|\bsimple\b|\btiny\b|\bminimal\b|just a/i
+// Tasks that require looking things up: web search / checking an existing
+// registry, repo, documentation, or installed state. These cannot be answered
+// in 10 seconds; even a short "已经有现成的了吗" question needs query time.
+const LOOKUP_SCOPE = /查询|搜索|搜一下|查一下|查查|查找|检索|上网|联网|核实|确认(?:一下)?|\bsearch\b|\blook ?up\b|\bquery\b|\bcheck (?:online|the web|github|npm|registry|docs?)\b|\bweb ?search\b|\bfind out\b|\bverify online\b|\blookup\b/i
+const EXISTING_LOOKUP = /(?:有|存在|有没有)(?:没有)?(?:现成|已经|可用|开源|别人做好的).{0,12}(?:工具|插件|方案|实现|库|包|项目)|\b(?:is there|are there|does .* exist|any existing|existing (?:tools?|plugins?|solutions?|packages?|libraries))\b/i
 const LARGE_SCOPE = [
   /所有|全部|整个|整套|全量|逐个|每个文件|批量|完整(?:地)?(?:实现|重构|迁移|开发)|\bentire\b|\bfull (?:implementation|refactor|migration|rewrite)/i,
   /\ball (?:files|of)\b|\bevery file\b|\bacross .*files\b/i,
@@ -171,6 +176,8 @@ export function estimateHeuristic(input, limits) {
     && length <= 300
     && largeScope === 0
     && (multiStep === 0 || directAnswerRequest)
+    && !LOOKUP_SCOPE.test(text)
+    && !EXISTING_LOOKUP.test(text)
   const creativeRequest = quickEligible && CREATIVE_ACTION.test(text)
   // These are scope constraints, not predictions: a pure question, explanation,
   // or poem is answered directly in one step, so it gets the shortest time box.
@@ -269,6 +276,17 @@ export function estimateHeuristic(input, limits) {
   }
 
   const rawSeconds = base * multiplier + extraSeconds
+  if (LOOKUP_SCOPE.test(text) || EXISTING_LOOKUP.test(text)) {
+    const lookupBase = category === 'answer' || category === 'explain' ? 30 : base
+    const lookupSeconds = Math.max(30, lookupBase, Math.round((lookupBase + extraSeconds) * Math.max(1, multiplier)))
+    // Longer multi-source lookups scale up while staying within the task limits.
+    return {
+      seconds: clampSeconds(lookupSeconds, limits),
+      confidence: 'medium',
+      reason: `Heuristic: lookup task gets at least 30s instead of a quick-answer box.`,
+      category: category === 'answer' || category === 'explain' ? 'research' : category,
+    }
+  }
   const seconds = clampSeconds(rawSeconds, limits)
   const lowConfidence = category === 'general' || categories.length >= 3 || length > 1600 || uncertainty > 0 || categories.length === 0
   const highConfidence = !lowConfidence && (smallTask || simpleAdd || smallEdit || (categories.length === 1 && length < 400))

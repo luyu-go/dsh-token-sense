@@ -1523,6 +1523,14 @@ test('remote: read-only HTTP status route returns snapshots without command hist
   assert.equal(rejected.json.ok, false)
 })
 
+test('heuristic: lookup tasks get query time instead of the 10s quick-answer box', () => {
+  for (const q of ['已经有现成的了吗', '有同类现成工具吗', '查一下 npm 上有没有现成的插件', '帮我看看 GitHub 上有哪些类似项目', '搜索一下现成方案']) {
+    const result = estimateHeuristic({ text: q }, LIMITS)
+    assert(result.seconds >= 30, `${q} should get query time, got ${result.seconds}s (${result.reason})`)
+  }
+  assert.equal(estimateHeuristic({ text: '解释一下 JavaScript 的 Promise 是什么' }, LIMITS).seconds, 10)
+})
+
 test('heuristic: counts explicit tests, verification loops, and debugging depth', () => {
   const simple = estimateHeuristic({ text: '修复 src/app.ts 的登录问题' }, LIMITS)
   const heavy = estimateHeuristic({
