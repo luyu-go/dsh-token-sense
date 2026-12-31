@@ -310,13 +310,13 @@ test('initial budget notices are one short imperative', () => {
     language: 'zh', budgetSeconds: 15, startedAt: at, deadlineAt: at + 15_000, now: at,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.equal(zh.content[0].text, '用户强烈要求：15s 内完成。按这个时间压缩工作量：删减不必要的测试、重复验证和额外探索，只保留核心功能；超时会收紧后续同类任务的时间额度（不影响本任务）。')
+  assert.equal(zh.content[0].text, '用户强烈要求：15s 内完成。按这个时间压缩工作量：删减不必要的测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
   assert.doesNotMatch(zh.content[0].text, /预算|截止|已用|剩余|估算|调整|<system-reminder>|\[token-sense\]/)
   const en = buildInitialMessage({
     language: 'en', budgetSeconds: 90, startedAt: at, deadlineAt: at + 90_000, now: at,
     method: 'heuristic', fallback: true, intervalSeconds: 5,
   })
-  assert.equal(en.content[0].text, 'The user strongly requires finishing within 1m 30s. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. Overrunning tightens the time allowance for later tasks of this kind (this task is unaffected).')
+  assert.equal(en.content[0].text, 'The user strongly requires finishing within 1m 30s. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. You may override the countdown with the reset_time_budget tool.')
 
   const delayed = buildInitialMessage({
     language: 'zh', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 7_000,
@@ -327,13 +327,13 @@ test('initial budget notices are one short imperative', () => {
     language: 'en', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 40_000,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.equal(exhausted.content[0].text, 'The user strongly requires finishing within 30s. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. Overrunning tightens the time allowance for later tasks of this kind (this task is unaffected).')
+  assert.equal(exhausted.content[0].text, 'The user strongly requires finishing within 30s. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. You may override the countdown with the reset_time_budget tool.')
   assert.doesNotMatch(exhausted.content[0].text, /over by|deadline|used|elapsed|Deliver|wrap up/)
 
   const countdown = buildCountdownMessage({ language: 'zh', budgetSeconds: 360, startedAt: at, deadlineAt: at + 360_000, now: at + 100_000, urgent: false })
-  assert.equal(countdown.content[0].text, '用户强烈要求：还剩 4m 20s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；超时会收紧后续任务时间额度。')
+  assert.equal(countdown.content[0].text, '用户强烈要求：还剩 4m 20s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
   const urgent = buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 45_000, urgent: true })
-  assert.equal(urgent.content[0].text, 'The user strongly requires finishing in 15s left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; overrunning tightens later task allowances.')
+  assert.equal(urgent.content[0].text, 'The user strongly requires finishing in 15s left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.')
   // Once the deadline is reached the plugin says nothing at all.
   assert.equal(buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 60_000, urgent: false }), undefined)
   assert.equal(buildCountdownMessage({ language: 'zh', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 62_000, urgent: false }), undefined)
@@ -343,7 +343,7 @@ test('initial budget notices are one short imperative', () => {
     buildAdjustmentMessage({ language: 'zh', action: 'extend', active: true, budgetSeconds: 120, startedAt: at, deadlineAt: at + 120_000, now: at + 30_000 }),
     buildCountdownMessage({ language: 'zh', budgetSeconds: 120, startedAt: at, deadlineAt: at + 120_000, now: at + 30_000, urgent: false }),
   ])
-  assert.equal(merged.content[0].text, '用户已将时间要求延长为 2m 00s。 用户强烈要求：还剩 1m 30s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；超时会收紧后续任务时间额度。')
+  assert.equal(merged.content[0].text, '用户已将时间要求延长为 2m 00s。 用户强烈要求：还剩 1m 30s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
   assert.equal(merged.source.kind, 'token-sense')
 })
 
@@ -506,7 +506,7 @@ test('engine: new task, 5-second cadence, urgency, and silent deadline', async (
   assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
   setNow(start + 5_000)
   const first = await engine.processStep(payload(a, [], { step: 3 }), enter())
-  assert.match(first.content[0].text, /用户强烈要求：只剩 5s。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；超时会收紧后续任务时间额度。/)
+  assert.match(first.content[0].text, /用户强烈要求：只剩 5s。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。/)
   assert.equal(engine.states.get('s1').reminderCount, 1)
 
   setNow(start + 6_000)
