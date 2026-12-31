@@ -50,6 +50,8 @@ window.__ModuleLoader__.load({
         currentLabel: '当前任务',
         nextShort: '下一任务',
         budgetLabel: '预算',
+        reading: '正在读取时间预算…',
+        statusUnavailable: '暂时无法读取时间预算状态，请稍后重试或刷新页面。',
         remainingLabel: '剩余',
         totalBudgetLabel: '总预算',
         overdue: '已超时',
@@ -112,6 +114,8 @@ window.__ModuleLoader__.load({
         currentLabel: 'Current task',
         nextShort: 'Next task',
         budgetLabel: 'Budget',
+        reading: 'Reading time budget…',
+        statusUnavailable: 'Could not read the time budget status. Try again or refresh the page.',
         remainingLabel: 'Left',
         totalBudgetLabel: 'Total budget',
         overdue: 'Overdue',
@@ -623,7 +627,7 @@ window.__ModuleLoader__.load({
             return null
           }
         }
-        async function readLiveStatus(sessionId) {
+        async function readRemoteStatus(sessionId) {
           const namespace = remoteNamespace()
           if (!namespace) {
             mountRemoteStatus()
@@ -635,6 +639,60 @@ window.__ModuleLoader__.load({
           if (response && response.ok === false) return null
           return response ?? null
         }
+        function decodeStatusText(text) {
+          const raw = String(text ?? '')
+          const now = Date.now()
+          const parse = (minutes, seconds) => (Number(minutes ?? 0) * 60 + Number(seconds ?? 0)) * 1000
+          const zh = raw.match(/(剩余|已超时)\s+(?:(\d+)m\s+)?(\d+)s\s*\/\s*总预算\s+(?:(\d+)m\s+)?(\d+)s/)
+          const en = raw.match(/(?:Overdue by ((?:\d+m\s+)?\d+s)|(?:(\d+)m\s+)?(\d+)s left)\s*\/\s*(?:(\d+)m\s+)?(\d+)s total budget/i)
+          if (!zh && !en) return null
+          const overdue = zh ? zh[1] === '已超时' : Boolean(en[1])
+          const remainingMs = zh
+            ? parse(zh[2], zh[3])
+            : en[1] ? parse(en[1].match(/(\d+)m/)?.[1], en[1].match(/(\d+)s/)?.[1]) : parse(en[2], en[3])
+          const budgetMs = zh ? parse(zh[4], zh[5]) : parse(en[4], en[5])
+          const modeName = raw.match(/(?:当前模式：|Current mode: )\s*(温和|普通|激进|Gentle|Normal|Aggressive)/i)?.[1]?.toLowerCase()
+          const mode = modeName === '温和' || modeName === 'gentle' ? 'gentle'
+            : modeName === '激进' || modeName === 'aggressive' ? 'aggressive'
+              : modeName === '普通' || modeName === 'normal' ? 'normal' : undefined
+          if (!(budgetMs > 0) || !Number.isFinite(remainingMs)) return null
+          return {
+            active: true,
+            budgetMs,
+            startedAt: null,
+            deadlineAt: now + (overdue ? -remainingMs : remainingMs),
+            method: null,
+            nextBudgetMs: null,
+            mode,
+            modeFactor: undefined,
+            serverNow: now,
+          }
+        }
+        /**
+         * Read status through the optional native channel first, then through the
+         * Host `/time-budget status` command. The command fallback uses only public
+         * DSH command RPC and therefore works even when the Client assembly does
+         * not mount this plugin's dynamic Remote contribution.
+         */
+        async function readLiveStatus(sessionId, lang, readingSince) {
+          try {
+            const native = await readRemoteStatus(sessionId)
+            if (native && typeof native.budgetMs === 'number') return native
+          } catch {
+            // Native channel may be absent in the current Client composition.
+          }
+          let snapshot = null
+          try {
+            const envelope = await ctx.remote.commands.execute(sessionId, `/time-budget status --lang ${lang}`, [])
+            const execution = envelope?.ok === true ? envelope.value : null
+            const candidate = execution?.result?.snapshot
+            if (candidate && typeof candidate === 'object') snapshot = candidate
+            else snapshot = decodeStatusText(execution?.result?.text)
+          } catch {
+            // Try the native channel once more below on transient command failure.
+          }
+          return snapshot
+        }
         mountRemoteStatus()
 
         function TimeBudgetControl(props) {
@@ -642,7 +700,7 @@ window.__ModuleLoader__.load({
           const lang = useSyncExternalStore(subscribeLocale, readUiLanguage, () => 'en')
           const panelId = useId()
           const [openFor, setOpenFor] = useState(null)
-          const [live, setLive] = useState({ sessionId: null, value: null, receivedAt: 0 })
+          const [live, setLive] = useState({ sessionId: null, value: null, receivedAt: 0, readingSince: 0 })
           const [error, setError] = useState('')
           const [busy, setBusy] = useState(false)
           const [minutes, setMinutes] = useState('5')
@@ -707,14 +765,19 @@ window.__ModuleLoader__.load({
             if (!sessionId) return undefined
             let cancelled = false
             const refresh = async () => {
+              const readingSince = Date.now()
               try {
-                const value = await readLiveStatus(sessionId)
-                if (!cancelled && mountedRef.current && value) {
-                  setLive({ sessionId, value, receivedAt: Date.now() })
+                const value = await readLiveStatus(sessionId, lang, readingSince)
+                if (!cancelled && mountedRef.current) {
+                  if (value) setLive({ sessionId, value, receivedAt: Date.now(), readingSince: 0 })
+                  else setLive(previous => previous.sessionId === sessionId && previous.value
+                    ? previous
+                    : { sessionId, value: null, receivedAt: 0, readingSince: previous.sessionId === sessionId && previous.readingSince ? previous.readingSince : readingSince })
                 }
               } catch {
-                // A transient status-channel failure must not break the control;
-                // the next poll retries and explicit commands still work.
+                if (!cancelled && mountedRef.current) setLive(previous => previous.readingSince === 0
+                  ? { sessionId, value: null, receivedAt: 0, readingSince }
+                  : previous)
               }
             }
             void refresh()
@@ -723,7 +786,7 @@ window.__ModuleLoader__.load({
               cancelled = true
               window.clearInterval(timer)
             }
-          }, [sessionId])
+          }, [sessionId, lang])
 
           // The panel is anchored above its trigger in the viewport, so its
           // expansion never changes the host composer dock's single-line row.
@@ -783,9 +846,9 @@ window.__ModuleLoader__.load({
                 return
               }
               try {
-                const value = await readLiveStatus(sessionId)
+                const value = await readLiveStatus(sessionId, lang, Date.now())
                 if (mountedRef.current && request === requestRef.current && value) {
-                  setLive({ sessionId, value, receivedAt: Date.now() })
+                  setLive({ sessionId, value, receivedAt: Date.now(), readingSince: 0 })
                 }
               } catch {
                 // The next poll retries reading the live status.
@@ -800,7 +863,10 @@ window.__ModuleLoader__.load({
 
           if (!sessionId) return null
 
-          const data = live.sessionId === sessionId ? live.value : null
+          const sameSession = live.sessionId === sessionId
+          const data = sameSession ? live.value : null
+          const readingSince = sameSession && data === null ? live.readingSince : 0
+          const reading = data === null && (!sameSession || (readingSince > 0 && Date.now() - readingSince < 6000))
           const active = data?.active === true
           const mode = data?.mode === 'gentle' || data?.mode === 'normal' || data?.mode === 'aggressive'
             ? data.mode
@@ -827,13 +893,14 @@ window.__ModuleLoader__.load({
             ? remainingMs > 0
               ? `${t('remainingLabel')} ${remainingText} / ${t('totalBudgetLabel')} ${budgetText}`
               : `${t('overdue')} ${overrunText} / ${t('totalBudgetLabel')} ${budgetText}`
-            : t('noActive')
+            : data !== null ? t('noActive') : reading ? t('reading') : t('statusUnavailable')
           let triggerText = `${t('trigger')} · ${modeText}`
           if (active) {
             triggerText = remainingMs > 0
               ? `${t('remainingLabel')} ${remainingText} / ${t('totalBudgetLabel')} ${budgetText} · ${modeText}`
               : `${t('overdue')} ${overrunText} / ${t('totalBudgetLabel')} ${budgetText} · ${modeText}`
           }
+          else if (data === null) triggerText = `${t('trigger')} · ${reading ? t('reading') : t('statusUnavailable')}`
           else if (nextSecondsValue !== null) triggerText = `${t('nextShort')} ${formatSeconds(nextSecondsValue)} · ${modeText}`
           const triggerTitle = data === null ? t('triggerTitle') : triggerText
 

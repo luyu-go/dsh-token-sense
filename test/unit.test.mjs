@@ -908,6 +908,28 @@ test('engine: completed task durations calibrate the next automatic estimate', a
   assert.equal(engine.calibrations.get('build').length, 1)
 })
 
+test('engine: status command returns the same live snapshot as the optional Remote channel', async () => {
+  const start = 4_000_000
+  const { engine, setNow } = engineWith({}, { now: start })
+  const a = agent('status')
+  await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
+  const remote = engine.snapshotState(a.id, start + 3_000)
+  const response = engine.applyUiCommand(a.id, { action: 'status' }, start + 3_000, 'zh')
+  assert.equal(response.kind, 'success')
+  assert.deepEqual(response.snapshot, remote)
+  assert.equal(response.snapshot.active, true)
+  assert.equal(response.snapshot.budgetMs, 10_000)
+  assert.equal(response.snapshot.deadlineAt, start + 10_000)
+  assert.match(response.text, /剩余 7s \/ 总预算 10s/)
+
+  setNow(start + 15_000)
+  engine.finishTask(a)
+  const cleared = engine.applyUiCommand(a.id, { action: 'status' }, start + 15_000, 'zh')
+  assert.equal(cleared.snapshot.active, false)
+  assert.equal(cleared.snapshot.deadlineAt, null)
+  assert.match(cleared.text, /没有进行中的时间预算/)
+})
+
 test('engine: unloading during an in-flight estimate prevents a late reminder', async () => {
   let resolveEstimate
   const pending = new Promise(resolve => { resolveEstimate = resolve })

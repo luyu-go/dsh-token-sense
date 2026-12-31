@@ -349,6 +349,21 @@ export class TaskSenseEngine {
   }
 
   /**
+   * Fallback for the Web control when the optional Remote status channel is unavailable.
+   * `snapshot` travels in the command result JSON; `text` remains the human-readable reply.
+   * @param {string} key session id.
+   * @param {'zh' | 'en'} language response language.
+   * @param {number} now current wall clock in milliseconds.
+   */
+  statusResponse(key, language, now = this.now()) {
+    return {
+      kind: 'success',
+      text: this.describeBudget(key, language, now),
+      snapshot: this.snapshotState(key, now),
+    }
+  }
+
+  /**
    * Apply a budget change requested from the Web control without a chat message.
    * The confirmation is queued for the next model step of the same task.
    * @param {string} key session id.
@@ -358,7 +373,7 @@ export class TaskSenseEngine {
    */
   applyUiCommand(key, command, now, language) {
     if (command.action === 'status') {
-      return { kind: 'success', text: this.describeBudget(key, language, now) }
+      return this.statusResponse(key, language, now)
     }
     if (command.action === 'next' || command.action === 'next-clear') {
       if (command.action === 'next') {
@@ -374,13 +389,14 @@ export class TaskSenseEngine {
       return {
         kind: command.action === 'clear' ? 'success' : 'error',
         text: this.describeBudget(key, language, now),
+        snapshot: this.snapshotState(key, now),
       }
     }
     // A manual language hint keeps auto mode aligned with the UI without
     // overriding an explicitly configured reminder language.
     const notice = this.adjustBudget(key, command, now, language === 'zh' ? '中文' : 'English')
     this.queueNotice(key, notice)
-    return { kind: 'success', text: this.describeBudget(key, language, now) }
+    return this.statusResponse(key, language, now)
   }
 
   /** Queue one sourced notice for the next model step in this session. */
