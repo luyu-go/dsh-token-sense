@@ -110,3 +110,64 @@ export function registerLiveStatus(ctx, engine, now = Date.now) {
     return false
   }
 }
+
+export const STATUS_ROUTE = '/dsh-token-sense/status'
+
+/**
+ * Read-only HTTP status endpoint for the Web control. Unlike the slash command
+ * path, a plain GET never creates command/run or command/done session records,
+ * so one-second polling cannot pollute the conversation history or displace the
+ * composer control. Admission is handled by WebServer's default `required` policy.
+ * @param {object} ctx Host plugin context.
+ * @param {import('./engine.js').TaskSenseEngine} engine budget engine.
+ * @param {() => number} now clock.
+ * @returns {boolean} whether the route was installed.
+ */
+export function registerStatusRoute(ctx, engine, now = Date.now) {
+  let webServer
+  try {
+    webServer = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
+    if (webServer === undefined) webServer = ctx.webServer
+  } catch {
+    webServer = ctx.webServer
+  }
+  if (webServer === undefined || webServer === null || typeof webServer.register !== 'function') return false
+  const handler = (req, res) => {
+    const send = (status, body) => {
+      res.writeHead(status, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      })
+      res.end(JSON.stringify(body))
+    }
+    if (req?.method !== 'GET' && req?.method !== 'HEAD') {
+      res.setHeader?.('allow', 'GET, HEAD')
+      send(405, { ok: false, error: 'method-not-allowed' })
+      return
+    }
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const sessionId = url.searchParams.get('sessionId') ?? ''
+      if (sessionId === '') {
+        send(200, { ok: true, value: null })
+        return
+      }
+      send(200, { ok: true, value: engine.snapshotState(sessionId, now()) })
+    } catch (error) {
+      send(500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  try {
+    const register = () => webServer.register({ kind: 'exact', path: STATUS_ROUTE, handler })
+    if (typeof ctx.effect === 'function') ctx.effect(register, 'token-sense: read-only status route')
+    else register()
+    return true
+  } catch (error) {
+    try {
+      ctx.logger?.warn?.('token-sense: read-only status route unavailable.', error)
+    } catch {
+      // Logging must not block the Host plugin.
+    }
+    return false
+  }
+}

@@ -10,7 +10,7 @@ import { estimateHeuristic } from '../src/heuristic.js'
 import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, buildNextTaskMessage, createUserNotice, formatDuration, mergeUserNotices, pickLanguage } from '../src/messages.js'
 import { parseTimeCommand, parseTimeDuration } from '../src/time-command.js'
 import { invalidDurationText, parseBudgetControl, usageText } from '../src/ui-command.js'
-import { registerLiveStatus } from '../src/remote.js'
+import { registerLiveStatus, registerStatusRoute, STATUS_ROUTE } from '../src/remote.js'
 
 const LIMITS = { minSeconds: 10, maxSeconds: 900 }
 
@@ -1344,6 +1344,42 @@ test('remote: status channel uses strict typert codecs and returns the engine sn
   assert.equal(typeof invocation.result.encode, 'function')
   assert.equal(typeof invocation.result.typeSymbol, 'string')
   assert.equal(registerLiveStatus({ get() { return undefined } }, engine), false)
+})
+
+test('remote: read-only HTTP status route returns snapshots without command history records', () => {
+  let route
+  const ctx = {
+    get(name) {
+      return name === 'webServer' ? { register(value) { route = value; return () => { route = undefined } } } : undefined
+    },
+    effect(factory) { factory(); return () => {} },
+    logger: { warn() {} },
+  }
+  const engine = { snapshotState(key, now) { return { active: key === 's1', budgetMs: 10_000, serverNow: now } } }
+  assert.equal(registerStatusRoute(ctx, engine, () => 5_000), true)
+  assert.equal(route.kind, 'exact')
+  assert.equal(route.path, STATUS_ROUTE)
+
+  function call(url, method = 'GET') {
+    const out = { status: 0, headers: {}, body: '' }
+    const res = {
+      setHeader(name, value) { out.headers[name] = value },
+      writeHead(status, headers) { out.status = status; Object.assign(out.headers, headers) },
+      end(body) { out.body = body },
+    }
+    route.handler({ method, url }, res)
+    return { ...out, json: out.body ? JSON.parse(out.body) : null }
+  }
+  const ok = call(`/dsh-token-sense/status?sessionId=s1`)
+  assert.equal(ok.status, 200)
+  assert.equal(ok.json.ok, true)
+  assert.equal(ok.json.value.active, true)
+  assert.equal(ok.json.value.serverNow, 5_000)
+  assert.equal(call('/dsh-token-sense/status?sessionId=other').json.value.active, false)
+  assert.deepEqual(call('/dsh-token-sense/status').json, { ok: true, value: null })
+  const rejected = call('/dsh-token-sense/status?sessionId=s1', 'POST')
+  assert.equal(rejected.status, 405)
+  assert.equal(rejected.json.ok, false)
 })
 
 test('heuristic: counts explicit tests, verification loops, and debugging depth', () => {

@@ -7,7 +7,7 @@ import { normalizeConfig } from './src/config.js'
 import { TaskSenseEngine, isSubagent } from './src/engine.js'
 import { estimateHeuristic } from './src/heuristic.js'
 import { mergeUserNotices, pickLanguage } from './src/messages.js'
-import { registerLiveStatus } from './src/remote.js'
+import { registerLiveStatus, registerStatusRoute } from './src/remote.js'
 import { invalidDurationText, parseBudgetControl, usageText } from './src/ui-command.js'
 
 export const name = 'token-sense'
@@ -387,6 +387,7 @@ export function apply(ctx, rawConfig) {
   })
   installBudgetCommand(ctx, engine, config)
   registerLiveStatus(ctx, engine)
+  registerStatusRoute(ctx, engine)
   installResetTool(ctx, () => ({
     name: 'reset_time_budget',
     description: 'Re-estimate this task\'s time budget once, only within 10 seconds of task start. Takes no arguments. The auxiliary model receives the complete context currently visible to you and returns a fresh budget, replacing the original timer from now. Call it proactively near the start when the request is a multi-file feature, implementation plus tests, or a long tool/release workflow, even if the initial budget seems plausible; use it earlier when the real scope is clearly larger than the initial budget. After 10 seconds, or if the budget was set manually or by a preset, this tool keeps the current timer and returns why. It does not change the task.',
