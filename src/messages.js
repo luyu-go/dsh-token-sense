@@ -81,13 +81,13 @@ export function buildCountdownMessage(input) {
   if (language === 'zh') {
     return createUserNotice(
       urgent
-        ? `用户要求：只剩 ${remaining}。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。`
-        : `用户要求：还剩 ${remaining}。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`,
+        ? `Token Sense 倒计时：只剩 ${remaining}。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。`
+        : `Token Sense 倒计时：还剩 ${remaining}。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`,
       urgent ? `只剩 ${remaining}` : `还剩 ${remaining}`,
     )
   }
   return createUserNotice(
-    `The user requires finishing in ${remaining} left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.`,
+    `Token Sense countdown: ${remaining} left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.`,
     `${remaining} left`,
   )
 }
