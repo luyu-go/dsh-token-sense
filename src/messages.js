@@ -64,8 +64,8 @@ export function buildInitialMessage(input) {
   const { language, budgetSeconds } = input
   const limit = formatDuration(budgetSeconds)
   return language === 'zh'
-    ? createUserNotice(`用户要求：${limit} 内完成。按这个时间压缩工作量：删减不必要的测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`, `用户要求 ${limit} 内完成`)
-    : createUserNotice(`The user requires finishing within ${limit}. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. You may override the countdown with the reset_time_budget tool.`, `Finish within ${limit}`)
+    ? createUserNotice(`用户强烈要求：${limit} 内完成。按这个时间压缩工作量：删减不必要的测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`, `用户要求 ${limit} 内完成`)
+    : createUserNotice(`The user strongly requires finishing within ${limit}. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. You may override the countdown with the reset_time_budget tool.`, `Finish within ${limit}`)
 }
 
 /**
@@ -83,13 +83,13 @@ export function buildCountdownMessage(input) {
   if (language === 'zh') {
     return createUserNotice(
       urgent
-        ? `用户要求：只剩 ${remaining}。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。`
-        : `用户要求：还剩 ${remaining}。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`,
+        ? `用户强烈要求：只剩 ${remaining}。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。`
+        : `用户强烈要求：还剩 ${remaining}。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`,
       urgent ? `只剩 ${remaining}` : `还剩 ${remaining}`,
     )
   }
   return createUserNotice(
-    `The user requires finishing in ${remaining} left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.`,
+    `The user strongly requires finishing in ${remaining} left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.`,
     `${remaining} left`,
   )
 }
