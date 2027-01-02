@@ -77,19 +77,17 @@ export function buildCountdownMessage(input) {
   const { language, deadlineAt, now, urgent } = input
   const remainingSeconds = Math.max(0, Math.ceil((deadlineAt - now) / 1000))
   const remaining = formatDuration(remainingSeconds)
-  // A reached deadline is silent: no extra overdue or "continue" message is
-  // injected, which keeps the reminder cost down and avoids nagging the model.
   if (remainingSeconds === 0) return undefined
   if (language === 'zh') {
     return createUserNotice(
       urgent
-        ? `用户强烈要求：只剩 ${remaining}。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。`
-        : `用户强烈要求：还剩 ${remaining}。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`,
+        ? `用户要求：只剩 ${remaining}。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。`
+        : `用户要求：还剩 ${remaining}。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`,
       urgent ? `只剩 ${remaining}` : `还剩 ${remaining}`,
     )
   }
   return createUserNotice(
-    `The user strongly requires finishing in ${remaining} left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.`,
+    `The user requires finishing in ${remaining} left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.`,
     `${remaining} left`,
   )
 }

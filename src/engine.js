@@ -206,9 +206,22 @@ export class TaskSenseEngine {
       state.overdueNotified = true
       return buildOverdueMessage({ language: state.language })
     }
-    // No periodic countdown notices: only the initial requirement and the
-    // single overdue notice are injected.
-    return undefined
+    const intervalMs = this.config.reminderIntervalSeconds * 1000
+    const bucket = Math.floor(Math.max(0, now - state.startedAt) / intervalMs)
+    if (bucket <= state.lastBucket) return undefined
+    // Only one reminder per model step, even when a long tool call skipped several buckets.
+    state.lastBucket = bucket
+    state.reminderCount++
+    const remainingMs = state.deadlineAt - now
+    const urgentThresholdMs = Math.min(30000, Math.max(10000, state.budgetMs * 0.2))
+    return buildCountdownMessage({
+      language: state.language,
+      budgetSeconds: Math.round(state.budgetMs / 1000),
+      startedAt: state.startedAt,
+      deadlineAt: state.deadlineAt,
+      now,
+      urgent: remainingMs > 0 && remainingMs <= urgentThresholdMs,
+    })
   }
 
   /**

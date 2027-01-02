@@ -331,9 +331,9 @@ test('initial budget notices are one short imperative', () => {
   assert.doesNotMatch(exhausted.content[0].text, /over by|deadline|used|elapsed|Deliver|wrap up/)
 
   const countdown = buildCountdownMessage({ language: 'zh', budgetSeconds: 360, startedAt: at, deadlineAt: at + 360_000, now: at + 100_000, urgent: false })
-  assert.equal(countdown.content[0].text, '用户强烈要求：还剩 4m 20s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
+  assert.equal(countdown.content[0].text, '用户要求：还剩 4m 20s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
   const urgent = buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 45_000, urgent: true })
-  assert.equal(urgent.content[0].text, 'The user strongly requires finishing in 15s left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.')
+  assert.equal(urgent.content[0].text, 'The user requires finishing in 15s left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.')
   // Once the deadline is reached the plugin says nothing at all.
   assert.equal(buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 60_000, urgent: false }), undefined)
   assert.equal(buildCountdownMessage({ language: 'zh', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 62_000, urgent: false }), undefined)
@@ -343,7 +343,7 @@ test('initial budget notices are one short imperative', () => {
     buildAdjustmentMessage({ language: 'zh', action: 'extend', active: true, budgetSeconds: 120, startedAt: at, deadlineAt: at + 120_000, now: at + 30_000 }),
     buildCountdownMessage({ language: 'zh', budgetSeconds: 120, startedAt: at, deadlineAt: at + 120_000, now: at + 30_000, urgent: false }),
   ])
-  assert.equal(merged.content[0].text, '用户已将时间要求延长为 2m 00s。 用户强烈要求：还剩 1m 30s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
+  assert.equal(merged.content[0].text, '用户已将时间要求延长为 2m 00s。 用户要求：还剩 1m 30s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
   assert.equal(merged.source.kind, 'token-sense')
 })
 
@@ -493,7 +493,7 @@ test('API estimator surfaces error finishes, thrown errors, missing routes, and 
   )
 })
 
-test('engine: new task injects only the initial requirement and one overdue notice', async () => {
+test('engine: initial strong requirement, plain countdown, and one plain overdue notice', async () => {
   const start = 1_000_000
   const { engine, setNow, getNow } = engineWith({ reminderIntervalSeconds: 5 }, { now: start })
   const a = agent()
@@ -505,8 +505,9 @@ test('engine: new task injects only the initial requirement and one overdue noti
   setNow(start + 4_999)
   assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
   setNow(start + 5_000)
-  assert.equal(await engine.processStep(payload(a, [], { step: 3 }), enter()), undefined)
-  assert.equal(engine.states.get('s1').reminderCount, 0)
+  const first = await engine.processStep(payload(a, [], { step: 3 }), enter())
+  assert.match(first.content[0].text, /^用户要求：只剩 5s。按剩余时间只保留核心功能/)
+  assert.equal(engine.states.get('s1').reminderCount, 1)
 
   setNow(start + 6_000)
   assert.equal(await engine.processStep(payload(a, [], { step: 4 }), enter()), undefined)
@@ -516,11 +517,11 @@ test('engine: new task injects only the initial requirement and one overdue noti
   setNow(start + 22_000)
   const timeUp = await engine.processStep(payload(a, [], { step: 6 }), enter())
   assert.match(timeUp.content[0].text, /用户要求：时间已到。请继续完成任务，不要因为超时结束任务。/)
-  assert.equal(engine.states.get('s1').reminderCount, 0)
+  assert.equal(engine.states.get('s1').reminderCount, 1)
 
   setNow(start + 10_000 + 60_001)
   assert.equal(await engine.processStep(payload(a, [], { step: 7 }), enter()), undefined)
-  assert.equal(engine.states.get('s1').reminderCount, 0)
+  assert.equal(engine.states.get('s1').reminderCount, 1)
   assert.equal(getNow(), start + 70_001)
 })
 
@@ -548,7 +549,7 @@ test('engine: a mid-task human interjection keeps the running budget; a new task
     content: [{ type: 'text', text: 'Continue the goal.' }],
   }
   const reminder = await engine.processStep(payload(a, [synthetic], { turn: 2 }), enter())
-  assert.equal(reminder, undefined)
+  assert.match(reminder.content[0].text, /^用户要求：还剩 1m 28s。/)
   assert.equal(engine.states.get('s1'), oldState)
 
   // A real user follow-up while the task is still active refines the same task:
@@ -572,7 +573,7 @@ test('engine: a mid-task human interjection keeps the running budget; a new task
   assert.match(engine.states.get('s1').method, /heuristic/)
 })
 
-test('engine: API latency is part of elapsed time and no countdown is injected', async () => {
+test('engine: API latency is part of elapsed time and countdown stays plain', async () => {
   const start = 3_000_000
   let now = start
   const { engine, setNow } = engineWith({ reminderIntervalSeconds: 5 }, {
@@ -591,7 +592,7 @@ test('engine: API latency is part of elapsed time and no countdown is injected',
   assert.equal(engine.states.get('s1').lastBucket, 1)
   setNow(start + 10_000)
   const reminder = await engine.processStep(payload(a, [], { step: 2 }), enter())
-  assert.equal(reminder, undefined)
+  assert.match(reminder.content[0].text, /^The user requires finishing in 20s left/)
 })
 
 test('engine: user can set, extend, shorten, create, and clear a budget without re-estimating', async () => {
