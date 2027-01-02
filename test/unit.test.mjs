@@ -493,7 +493,7 @@ test('API estimator surfaces error finishes, thrown errors, missing routes, and 
   )
 })
 
-test('engine: new task, 5-second cadence, urgency, and one overdue notice', async () => {
+test('engine: new task injects only the initial requirement and one overdue notice', async () => {
   const start = 1_000_000
   const { engine, setNow, getNow } = engineWith({ reminderIntervalSeconds: 5 }, { now: start })
   const a = agent()
@@ -505,9 +505,8 @@ test('engine: new task, 5-second cadence, urgency, and one overdue notice', asyn
   setNow(start + 4_999)
   assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
   setNow(start + 5_000)
-  const first = await engine.processStep(payload(a, [], { step: 3 }), enter())
-  assert.match(first.content[0].text, /用户强烈要求：只剩 5s。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。/)
-  assert.equal(engine.states.get('s1').reminderCount, 1)
+  assert.equal(await engine.processStep(payload(a, [], { step: 3 }), enter()), undefined)
+  assert.equal(engine.states.get('s1').reminderCount, 0)
 
   setNow(start + 6_000)
   assert.equal(await engine.processStep(payload(a, [], { step: 4 }), enter()), undefined)
@@ -517,11 +516,11 @@ test('engine: new task, 5-second cadence, urgency, and one overdue notice', asyn
   setNow(start + 22_000)
   const timeUp = await engine.processStep(payload(a, [], { step: 6 }), enter())
   assert.match(timeUp.content[0].text, /用户要求：时间已到。请继续完成任务，不要因为超时结束任务。/)
-  assert.equal(engine.states.get('s1').reminderCount, 1)
+  assert.equal(engine.states.get('s1').reminderCount, 0)
 
   setNow(start + 10_000 + 60_001)
   assert.equal(await engine.processStep(payload(a, [], { step: 7 }), enter()), undefined)
-  assert.equal(engine.states.get('s1').reminderCount, 1)
+  assert.equal(engine.states.get('s1').reminderCount, 0)
   assert.equal(getNow(), start + 70_001)
 })
 
@@ -549,7 +548,7 @@ test('engine: a mid-task human interjection keeps the running budget; a new task
     content: [{ type: 'text', text: 'Continue the goal.' }],
   }
   const reminder = await engine.processStep(payload(a, [synthetic], { turn: 2 }), enter())
-  assert.match(reminder.content[0].text, /用户强烈要求：还剩 1m 28s。/)
+  assert.equal(reminder, undefined)
   assert.equal(engine.states.get('s1'), oldState)
 
   // A real user follow-up while the task is still active refines the same task:
@@ -573,7 +572,7 @@ test('engine: a mid-task human interjection keeps the running budget; a new task
   assert.match(engine.states.get('s1').method, /heuristic/)
 })
 
-test('engine: API latency is part of elapsed time and is not double-counted on the first step', async () => {
+test('engine: API latency is part of elapsed time and no countdown is injected', async () => {
   const start = 3_000_000
   let now = start
   const { engine, setNow } = engineWith({ reminderIntervalSeconds: 5 }, {
@@ -592,7 +591,7 @@ test('engine: API latency is part of elapsed time and is not double-counted on t
   assert.equal(engine.states.get('s1').lastBucket, 1)
   setNow(start + 10_000)
   const reminder = await engine.processStep(payload(a, [], { step: 2 }), enter())
-  assert.match(reminder.content[0].text, /The user strongly requires finishing in 20s left/)
+  assert.equal(reminder, undefined)
 })
 
 test('engine: user can set, extend, shorten, create, and clear a budget without re-estimating', async () => {
