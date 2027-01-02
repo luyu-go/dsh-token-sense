@@ -81,13 +81,13 @@ export function buildCountdownMessage(input) {
   if (language === 'zh') {
     return createUserNotice(
       urgent
-        ? `Token Sense 倒计时：只剩 ${remaining}。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。`
-        : `Token Sense 倒计时：还剩 ${remaining}。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`,
+        ? `只剩 ${remaining}。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。`
+        : `还剩 ${remaining}。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。`,
       urgent ? `只剩 ${remaining}` : `还剩 ${remaining}`,
     )
   }
   return createUserNotice(
-    `Token Sense countdown: ${remaining} left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.`,
+    `${remaining} left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.`,
     `${remaining} left`,
   )
 }
@@ -100,8 +100,8 @@ export function buildCountdownMessage(input) {
 export function buildOverdueMessage(input) {
   const { language } = input
   return language === 'zh'
-    ? createUserNotice('用户要求：时间已到。请继续完成任务，不要因为超时结束任务。', '时间已到，继续完成任务')
-    : createUserNotice('The user requires you to continue and finish the task now that the time is up. Do not end the task because of the timeout.', 'Time is up; continue and finish the task')
+    ? createUserNotice('时间已到。请继续完成任务。', '时间已到，继续完成任务')
+    : createUserNotice('Time is up. Continue and finish the task.', 'Time is up; continue and finish the task')
 }
 
 /**
