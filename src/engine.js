@@ -1,7 +1,7 @@
 /** Per-session budget state machine. All reminders are returned to the Host for injection. */
 
 import { estimateHeuristic } from './heuristic.js'
-import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, buildNextTaskMessage, formatDuration, pickLanguage } from './messages.js'
+import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, buildNextTaskMessage, buildOverdueMessage, formatDuration, pickLanguage } from './messages.js'
 import { MODE_FACTORS, normalizeMode, scaleForMode } from './modes.js'
 import { parseTimeCommand } from './time-command.js'
 
@@ -199,10 +199,13 @@ export class TaskSenseEngine {
 
     const state = this.states.get(key)
     if (state === undefined) return undefined
-    // Once the deadline is reached, reminders stop completely. No overdue
-    // notice is injected, and the model is told up front not to end the task
-    // merely because the time requirement passed.
-    if (now >= state.deadlineAt) return undefined
+    // At the deadline inject one overdue notice telling the model to continue
+    // and finish the task; later steps stay silent.
+    if (now >= state.deadlineAt) {
+      if (state.overdueNotified === true) return undefined
+      state.overdueNotified = true
+      return buildOverdueMessage({ language: state.language })
+    }
     const intervalMs = this.config.reminderIntervalSeconds * 1000
     const bucket = Math.floor(Math.max(0, now - state.startedAt) / intervalMs)
     if (bucket <= state.lastBucket) return undefined
@@ -276,6 +279,7 @@ export class TaskSenseEngine {
       state.deadlineAt = state.startedAt + budgetMs
       state.language = language
       state.lastBucket = Math.floor(Math.max(0, now - state.startedAt) / intervalMs)
+      delete state.overdueNotified
       // A manual adjustment invalidates any auxiliary re-estimate in flight.
       delete state.resetToken
       state.resetLocked = true
@@ -498,6 +502,7 @@ export class TaskSenseEngine {
     state.mode = mode
     state.fallback = estimate.fallback === true
     state.lastBucket = 0
+    delete state.overdueNotified
     state.reminderCount = 0
     state.resetUsed = true
     return { ok: true, seconds, message: `Time budget re-estimated to ${formatDuration(seconds)} starting now.` }

@@ -95,6 +95,18 @@ export function buildCountdownMessage(input) {
 }
 
 /**
+ * Build the single overdue notice injected on the first model step after the
+ * deadline. It tells the model to keep going and finish the task.
+ * @param {{language: 'zh' | 'en'}} input notice language.
+ */
+export function buildOverdueMessage(input) {
+  const { language } = input
+  return language === 'zh'
+    ? createUserNotice('用户强烈要求：时间已到。请继续完成任务，不要因为超时结束任务。', '时间已到，继续完成任务')
+    : createUserNotice('The user strongly requires you to continue and finish the task now that the time is up. Do not end the task because of the timeout.', 'Time is up; continue and finish the task')
+}
+
+/**
  * Merge notices that land on the same model step (for example a UI budget
  * adjustment and its countdown) into one user message, saving one injected
  * message and its repeated prompt tokens.

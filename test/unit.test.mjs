@@ -7,7 +7,7 @@ import { ApiEstimateError, apiFloorSeconds, buildApiPrompt, buildResetPrompt, es
 import { DEFAULT_CONFIG, normalizeConfig } from '../src/config.js'
 import { TaskSenseEngine, attachmentCounts, isHumanMessage, isSubagent } from '../src/engine.js'
 import { estimateHeuristic } from '../src/heuristic.js'
-import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, buildNextTaskMessage, createUserNotice, formatDuration, mergeUserNotices, pickLanguage } from '../src/messages.js'
+import { buildAdjustmentMessage, buildCountdownMessage, buildInitialMessage, buildNextTaskMessage, buildOverdueMessage, createUserNotice, formatDuration, mergeUserNotices, pickLanguage } from '../src/messages.js'
 import { parseTimeCommand, parseTimeDuration } from '../src/time-command.js'
 import { invalidDurationText, parseBudgetControl, usageText } from '../src/ui-command.js'
 import { registerLiveStatus, registerStatusRoute, STATUS_ROUTE } from '../src/remote.js'
@@ -493,7 +493,7 @@ test('API estimator surfaces error finishes, thrown errors, missing routes, and 
   )
 })
 
-test('engine: new task, 5-second cadence, urgency, and silent deadline', async () => {
+test('engine: new task, 5-second cadence, urgency, and one overdue notice', async () => {
   const start = 1_000_000
   const { engine, setNow, getNow } = engineWith({ reminderIntervalSeconds: 5 }, { now: start })
   const a = agent()
@@ -512,11 +512,11 @@ test('engine: new task, 5-second cadence, urgency, and silent deadline', async (
   setNow(start + 6_000)
   assert.equal(await engine.processStep(payload(a, [], { step: 4 }), enter()), undefined)
 
-  // Crossing the deadline adds no overdue notice; the initial requirement
-  // already told the model not to end the task on timeout.
+  // Crossing the deadline injects one overdue notice telling the model to
+  // continue and finish the task; later steps stay silent.
   setNow(start + 22_000)
   const timeUp = await engine.processStep(payload(a, [], { step: 6 }), enter())
-  assert.equal(timeUp, undefined)
+  assert.match(timeUp.content[0].text, /用户强烈要求：时间已到。请继续完成任务，不要因为超时结束任务。/)
   assert.equal(engine.states.get('s1').reminderCount, 1)
 
   setNow(start + 10_000 + 60_001)
@@ -525,14 +525,14 @@ test('engine: new task, 5-second cadence, urgency, and silent deadline', async (
   assert.equal(getNow(), start + 70_001)
 })
 
-test('engine: no overdue notice is injected after the deadline', async () => {
+test('engine: one overdue notice is injected after the deadline, then silence', async () => {
   const start = 500_000
   const { engine, setNow } = engineWith({ reminderIntervalSeconds: 5 }, { now: start })
   const a = agent()
   await engine.processStep(payload(a, [human('解释一下什么是 Promise')]), enter())
   setNow(start + 46_000)
   const timeUp = await engine.processStep(payload(a, [], { step: 2 }), enter())
-  assert.equal(timeUp, undefined)
+  assert.match(timeUp.content[0].text, /时间已到。请继续完成任务/)
   setNow(start + 51_000)
   assert.equal(await engine.processStep(payload(a, [], { step: 3 }), enter()), undefined)
 })
@@ -635,7 +635,7 @@ test('engine: user can set, extend, shorten, create, and clear a budget without 
 
   setNow(start + 130_000)
   const timeUp = await engine.processStep(payload(a, [], { step: 5 }), enter())
-  assert.equal(timeUp, undefined)
+  assert.match(timeUp.content[0].text, /时间已到。请继续完成任务/)
   assert.equal(original.reminderCount, 0)
 
   setNow(start + 140_000)
