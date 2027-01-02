@@ -1,7 +1,7 @@
 {
   "name": "dsh-token-sense",
-  "version": "1.0.5",
-  "description": "1.0.2: task time targets with \"strongly required\" scope-trimming notices (cut tests, repeated verification and extra exploration; override the countdown with reset_time_budget), tighten-only background calibration, interjection-safe timers, gentle/normal/aggressive modes, early full-context re-estimation, stronger test/debug heuristics, unanchored API estimation, 15-second reminders, remaining/total display, non-polluting status route, next-task presets, plugin-page controls and silent deadlines for the main DeepSeek Harness Agent.",
+  "version": "1.0.6",
+  "description": "1.0.2: task time targets with \"required\" scope-trimming notices (cut tests, repeated verification and extra exploration; override the countdown with reset_time_budget), tighten-only background calibration, interjection-safe timers, gentle/normal/aggressive modes, early full-context re-estimation, stronger test/debug heuristics, unanchored API estimation, 15-second reminders, remaining/total display, non-polluting status route, next-task presets, plugin-page controls and silent deadlines for the main DeepSeek Harness Agent.",
   "author": "luyu-go",
   "homepage": "https://github.com/luyu-go/dsh-token-sense#readme",
   "repository": {

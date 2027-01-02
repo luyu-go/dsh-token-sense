@@ -310,30 +310,30 @@ test('initial budget notices are one short imperative', () => {
     language: 'zh', budgetSeconds: 15, startedAt: at, deadlineAt: at + 15_000, now: at,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.equal(zh.content[0].text, '用户强烈要求：15s 内完成。按这个时间压缩工作量：删减不必要的测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
+  assert.equal(zh.content[0].text, '用户要求：15s 内完成。按这个时间压缩工作量：删减不必要的测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
   assert.doesNotMatch(zh.content[0].text, /预算|截止|已用|剩余|估算|调整|<system-reminder>|\[token-sense\]/)
   const en = buildInitialMessage({
     language: 'en', budgetSeconds: 90, startedAt: at, deadlineAt: at + 90_000, now: at,
     method: 'heuristic', fallback: true, intervalSeconds: 5,
   })
-  assert.equal(en.content[0].text, 'The user strongly requires finishing within 1m 30s. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. You may override the countdown with the reset_time_budget tool.')
+  assert.equal(en.content[0].text, 'The user requires finishing within 1m 30s. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. You may override the countdown with the reset_time_budget tool.')
 
   const delayed = buildInitialMessage({
     language: 'zh', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 7_000,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.match(delayed.content[0].text, /用户强烈要求：30s 内完成。/)
+  assert.match(delayed.content[0].text, /用户要求：30s 内完成。/)
   const exhausted = buildInitialMessage({
     language: 'en', budgetSeconds: 30, startedAt: at, deadlineAt: at + 30_000, now: at + 40_000,
     method: 'api', fallback: false, intervalSeconds: 5,
   })
-  assert.equal(exhausted.content[0].text, 'The user strongly requires finishing within 30s. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. You may override the countdown with the reset_time_budget tool.')
+  assert.equal(exhausted.content[0].text, 'The user requires finishing within 30s. Cut the work to fit: trim unnecessary tests, repeated verification, and extra exploration, keeping only the core feature. You may override the countdown with the reset_time_budget tool.')
   assert.doesNotMatch(exhausted.content[0].text, /over by|deadline|used|elapsed|Deliver|wrap up/)
 
   const countdown = buildCountdownMessage({ language: 'zh', budgetSeconds: 360, startedAt: at, deadlineAt: at + 360_000, now: at + 100_000, urgent: false })
-  assert.equal(countdown.content[0].text, '用户强烈要求：还剩 4m 20s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
+  assert.equal(countdown.content[0].text, '用户要求：还剩 4m 20s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
   const urgent = buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 45_000, urgent: true })
-  assert.equal(urgent.content[0].text, 'The user strongly requires finishing in 15s left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.')
+  assert.equal(urgent.content[0].text, 'The user requires finishing in 15s left. Trim tests, repeated verification, and extra exploration to fit, keeping only the core feature; you may override the countdown with the reset_time_budget tool.')
   // Once the deadline is reached the plugin says nothing at all.
   assert.equal(buildCountdownMessage({ language: 'en', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 60_000, urgent: false }), undefined)
   assert.equal(buildCountdownMessage({ language: 'zh', budgetSeconds: 60, startedAt: at, deadlineAt: at + 60_000, now: at + 62_000, urgent: false }), undefined)
@@ -343,7 +343,7 @@ test('initial budget notices are one short imperative', () => {
     buildAdjustmentMessage({ language: 'zh', action: 'extend', active: true, budgetSeconds: 120, startedAt: at, deadlineAt: at + 120_000, now: at + 30_000 }),
     buildCountdownMessage({ language: 'zh', budgetSeconds: 120, startedAt: at, deadlineAt: at + 120_000, now: at + 30_000, urgent: false }),
   ])
-  assert.equal(merged.content[0].text, '用户已将时间要求延长为 2m 00s。 用户强烈要求：还剩 1m 30s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
+  assert.equal(merged.content[0].text, '用户已将时间要求延长为 2m 00s。 用户要求：还剩 1m 30s。按剩余时间删减测试、重复验证和额外探索，只保留核心功能；可通过 reset_time_budget 工具推翻倒计时。')
   assert.equal(merged.source.kind, 'token-sense')
 })
 
@@ -499,14 +499,14 @@ test('engine: new task, 5-second cadence, urgency, and one overdue notice', asyn
   const a = agent()
   const initial = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
   assert(initial)
-  assert.match(initial.content[0].text, /用户强烈要求：10s 内完成。/)
+  assert.match(initial.content[0].text, /用户要求：10s 内完成。/)
   assert.equal(engine.states.get('s1').startedAt, start)
 
   setNow(start + 4_999)
   assert.equal(await engine.processStep(payload(a, [], { step: 2 }), enter()), undefined)
   setNow(start + 5_000)
   const first = await engine.processStep(payload(a, [], { step: 3 }), enter())
-  assert.match(first.content[0].text, /用户强烈要求：只剩 5s。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。/)
+  assert.match(first.content[0].text, /用户要求：只剩 5s。按剩余时间只保留核心功能，不再新增测试、重复验证或额外探索；可通过 reset_time_budget 工具推翻倒计时。/)
   assert.equal(engine.states.get('s1').reminderCount, 1)
 
   setNow(start + 6_000)
@@ -516,7 +516,7 @@ test('engine: new task, 5-second cadence, urgency, and one overdue notice', asyn
   // continue and finish the task; later steps stay silent.
   setNow(start + 22_000)
   const timeUp = await engine.processStep(payload(a, [], { step: 6 }), enter())
-  assert.match(timeUp.content[0].text, /用户强烈要求：时间已到。请继续完成任务，不要因为超时结束任务。/)
+  assert.match(timeUp.content[0].text, /用户要求：时间已到。请继续完成任务，不要因为超时结束任务。/)
   assert.equal(engine.states.get('s1').reminderCount, 1)
 
   setNow(start + 10_000 + 60_001)
@@ -549,7 +549,7 @@ test('engine: a mid-task human interjection keeps the running budget; a new task
     content: [{ type: 'text', text: 'Continue the goal.' }],
   }
   const reminder = await engine.processStep(payload(a, [synthetic], { turn: 2 }), enter())
-  assert.match(reminder.content[0].text, /用户强烈要求：还剩 1m 28s。/)
+  assert.match(reminder.content[0].text, /用户要求：还剩 1m 28s。/)
   assert.equal(engine.states.get('s1'), oldState)
 
   // A real user follow-up while the task is still active refines the same task:
@@ -567,7 +567,7 @@ test('engine: a mid-task human interjection keeps the running budget; a new task
   engine.finishTask(a, start + 30_000)
   setNow(start + 31_000)
   const next = await engine.processStep(payload(a, [human('Please fix the bug in src/app.ts and run tests')], { turn: 4 }), enter())
-  assert.match(next.content[0].text, /^The user strongly requires finishing within /)
+  assert.match(next.content[0].text, /^The user requires finishing within /)
   assert.notEqual(engine.states.get('s1'), oldState)
   assert.equal(engine.states.get('s1').language, 'en')
   assert.match(engine.states.get('s1').method, /heuristic/)
@@ -585,14 +585,14 @@ test('engine: API latency is part of elapsed time and is not double-counted on t
   })
   const a = agent()
   const initial = await engine.processStep(payload(a, [human('Please fix the bug')]), enter())
-  assert.match(initial.content[0].text, /The user strongly requires finishing within 30s\./)
+  assert.match(initial.content[0].text, /The user requires finishing within 30s\./)
   assert.doesNotMatch(initial.content[0].text, /estimated|used|left at injection|deadline/)
   assert.equal(engine.states.get('s1').startedAt, start)
   assert.equal(engine.states.get('s1').deadlineAt, start + 30_000)
   assert.equal(engine.states.get('s1').lastBucket, 1)
   setNow(start + 10_000)
   const reminder = await engine.processStep(payload(a, [], { step: 2 }), enter())
-  assert.match(reminder.content[0].text, /The user strongly requires finishing in 20s left/)
+  assert.match(reminder.content[0].text, /The user requires finishing in 20s left/)
 })
 
 test('engine: user can set, extend, shorten, create, and clear a budget without re-estimating', async () => {
@@ -607,7 +607,7 @@ test('engine: user can set, extend, shorten, create, and clear a budget without 
   })
   const a = agent()
   const initial = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')]), enter())
-  assert.match(initial.content[0].text, /用户强烈要求：10s 内完成。/)
+  assert.match(initial.content[0].text, /用户要求：10s 内完成。/)
   const original = engine.states.get('s1')
 
   setNow(start + 10_000)
@@ -750,7 +750,7 @@ test('engine: next-task preset waits for a new task and live status reports exac
   engine.finishTask(a, start + 12_000)
   setNow(start + 13_000)
   const next = await engine.processStep(payload(a, [human('帮我修复 src/app.ts 的登录崩溃')], { turn: 3 }), enter())
-  assert.match(next.content[0].text, /用户强烈要求：3m 00s 内完成。/)
+  assert.match(next.content[0].text, /用户要求：3m 00s 内完成。/)
   assert.equal(engine.states.get('live').method, 'preset')
   assert.equal(engine.states.get('live').deadlineAt, start + 13_000 + 180_000)
   assert.equal(engine.snapshotState('live', start + 13_000).nextBudgetMs, null)
@@ -775,7 +775,7 @@ test('engine: modes scale automatic estimates, keep presets/manual budgets exact
   })
   const a = agent('mode')
   const aggressive = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')], { turn: 1 }), enter())
-  assert.match(aggressive.content[0].text, /用户强烈要求：5s 内完成。/)
+  assert.match(aggressive.content[0].text, /用户要求：5s 内完成。/)
   assert.equal(engine.states.get('mode').mode, 'aggressive')
 
   // The mode is live configuration, so a Settings write affects the next
@@ -790,7 +790,7 @@ test('engine: modes scale automatic estimates, keep presets/manual budgets exact
   // Mode changes affect the next new task, not the running one.
   engine.finishTask(a, now)
   const gentle = await engine.processStep(payload(a, [human('解释一下 JavaScript 的 Promise 是什么')], { turn: 2 }), enter())
-  assert.match(gentle.content[0].text, /用户强烈要求：15s 内完成。/)
+  assert.match(gentle.content[0].text, /用户要求：15s 内完成。/)
 
   config.mode = 'aggressive'
   const aggressiveMode = engine.applyUiCommand('mode', { action: 'status' }, start + 2_000, 'zh')
@@ -801,7 +801,7 @@ test('engine: modes scale automatic estimates, keep presets/manual budgets exact
   engine.finishTask(a, now)
   now = start + 3_500
   const preset = await engine.processStep(payload(a, [human('帮我修复 src/app.ts 的登录崩溃')], { turn: 3 }), enter())
-  assert.match(preset.content[0].text, /用户强烈要求：1m 00s 内完成。/)
+  assert.match(preset.content[0].text, /用户要求：1m 00s 内完成。/)
   assert.equal(engine.states.get('mode').method, 'preset')
   assert.equal(engine.states.get('mode').budgetMs, 60_000)
 
@@ -821,7 +821,7 @@ test('engine: estimation failure falls back to heuristics instead of blocking th
   })
   const a = agent()
   const initial = await engine.processStep(payload(a, [human('解释一下 Promise')]), enter())
-  assert.match(initial.content[0].text, /用户强烈要求：10s 内完成。/)
+  assert.match(initial.content[0].text, /用户要求：10s 内完成。/)
   assert.doesNotMatch(initial.content[0].text, /估算失败|heuristics|fallback/)
   assert.equal(engine.states.get('s1').fallback, true)
   assert.equal(warnings, 1)
@@ -1094,7 +1094,7 @@ test('plugin apply: injects an API-estimated notice, preserves decision fields, 
   assert.equal(result.messages.length, 2)
   assert.equal(result.messages[0], claimed)
   assert.equal(result.messages[1].source.kind, 'token-sense')
-  assert.match(result.messages[1].content[0].text, /用户强烈要求：1m 15s 内完成。/)
+  assert.match(result.messages[1].content[0].text, /用户要求：1m 15s 内完成。/)
   assert.doesNotMatch(result.messages[1].content[0].text, /模型 API|估算|截止|已用/)
   assert.equal(llmCalls.length, 1)
   assert.equal(llmCalls[0].provider, 'test-provider')
@@ -1129,7 +1129,7 @@ test('plugin apply: missing LLM service falls back to heuristics and logs a warn
   const claimed = human('Please fix the login crash in src/app.ts and add regression tests')
   const result = await registered(payload(a, [claimed]), async () => enter())
   assert.equal(result.messages.length, 1)
-  assert.match(result.messages[0].content[0].text, /^The user strongly requires finishing within /)
+  assert.match(result.messages[0].content[0].text, /^The user requires finishing within /)
   assert.doesNotMatch(result.messages[0].content[0].text, /estimator|heuristics|fallback/)
   assert.equal(warnings, 1)
 })
@@ -1171,7 +1171,7 @@ test('plugin apply: API estimation receives recent tool context and is trusted b
   })
   const claimed = human('请根据刚才读到的代码继续修复这个问题')
   const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
-  assert.match(result.messages[1].content[0].text, /用户强烈要求：5m 00s 内完成。/)
+  assert.match(result.messages[1].content[0].text, /用户要求：5m 00s 内完成。/)
   assert.equal(llmCalls.length, 1)
   const estimatorPrompt = llmCalls[0].messages[0].content[0].text
   assert.match(estimatorPrompt, /User: 先读一下 src\/index\.js/)
@@ -1208,7 +1208,7 @@ test('API floor protects engineering work from an absurdly short model answer', 
   const preStep = handlers.get('agent/pre-step')
   const task = human('开发一个数据导出功能并完成测试')
   const decided = await preStep(payload(a, [task]), async () => enter([task]))
-  assert.match(decided.messages[1].content[0].text, /用户强烈要求：1m 30s 内完成。/)
+  assert.match(decided.messages[1].content[0].text, /用户要求：1m 30s 内完成。/)
 })
 
 test('plugin apply: the default heuristic mode makes no model call', async () => {
@@ -1237,7 +1237,7 @@ test('plugin apply: the default heuristic mode makes no model call', async () =>
   const claimed = human('解释一下 JavaScript 的 Promise 是什么')
   const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
   assert.equal(result.messages.length, 2)
-  assert.match(result.messages[1].content[0].text, /用户强烈要求：10s 内完成。/)
+  assert.match(result.messages[1].content[0].text, /用户要求：10s 内完成。/)
   assert.equal(llmCalls.length, 0)
 })
 
@@ -1271,7 +1271,7 @@ test('plugin apply: API mode lets the model estimate quick answers and poems ins
     payload(a, [claimed]),
     async () => enter([claimed]),
   )
-  assert.match(explained.messages[1].content[0].text, /用户强烈要求：5m 00s 内完成。/)
+  assert.match(explained.messages[1].content[0].text, /用户要求：5m 00s 内完成。/)
 
   // A new task starts only after the previous one ended (Agent idle).
   handlers.get('agent/status')({ agent: a, status: 'idle' })
@@ -1280,7 +1280,7 @@ test('plugin apply: API mode lets the model estimate quick answers and poems ins
     payload(a, [claimedPoem], { turn: 2 }),
     async () => enter([claimedPoem]),
   )
-  assert.match(poem.messages[1].content[0].text, /用户强烈要求：5m 00s 内完成。/)
+  assert.match(poem.messages[1].content[0].text, /用户要求：5m 00s 内完成。/)
   assert.equal(llmCalls.length, 2)
 })
 
@@ -1332,7 +1332,7 @@ test('plugin apply: API mode uses the picker route and an optional configured he
   const result = await preStep(payload(a, [claimed]), async () => enter([claimed]))
   assert.equal(result.messages.length, 2)
   // The explicit 1.5x safety cap limits the API's 900s to about two minutes.
-  assert.match(result.messages[1].content[0].text, /The user strongly requires finishing within 2m 00s\./)
+  assert.match(result.messages[1].content[0].text, /The user requires finishing within 2m 00s\./)
   assert.doesNotMatch(result.messages[1].content[0].text, /estimated|3m 10s|15m 00s/)
   assert.equal(llmCalls.length, 1)
   assert.equal(llmCalls[0].provider, 'slot-provider')
